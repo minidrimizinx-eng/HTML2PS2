@@ -5,6 +5,8 @@
 
 /* inicializa video/controle; devolve o tamanho da tela */
 void   be_init(int *w, int *h);
+/* liga o video; zbuf = 1 reserva o Z-buffer do GS (jogos WebGL). Chamado uma vez, depois de be_init */
+void   be_video(int zbuf);
 /* comeca um quadro limpando a tela com a cor (0..255) */
 void   be_begin(int r, int g, int b);
 /* termina o quadro: envia tudo para a GPU e espera o vsync */
@@ -15,6 +17,12 @@ void   be_tri(const float *xy, const unsigned char *rgba);
 /* quad texturizado: xy[8] = TL,TR,BR,BL ; uv[4] = u0,v0,u1,v1 em pixels da textura
    flags: 1 = filtro suave (linear), 2 = repetir (pattern) */
 void   be_texquad(int tex, const float *xy, const float *uv, const unsigned char *rgba, int flags);
+/* triangulos 3D (WebGL): v = [x, y, z(0..1, 0 = perto), q(1/w), r, g, b, a (0..255), s, t (0..1)] * 3 * n
+   tex = -1 sem textura. flags: 1 linear, 2 repetir, 4 teste de Z, 8 grava Z,
+   bits 4-6 = mistura (0 normal, 1 opaco, 2 aditivo com alpha, 3 aditivo), 128 = teste de alpha (>= 0.5) */
+void   be_tris3d(const float *v, int n, int tex, int flags);
+/* limpa o Z-buffer num retangulo (pixels de tela, inclusivo) */
+void   be_zclear(int x0, int y0, int x1, int y1);
 /* recorte (scissor) em pixels de tela, inclusivo */
 void   be_scissor(int x0, int y0, int x1, int y1);
 

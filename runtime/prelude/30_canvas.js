@@ -59,14 +59,17 @@ function __textWidth(str, size, spacing) {
   __measureCache.set(key, adv);
   return adv;
 }
-/* desenha texto: (x,y) = ponto na linha de base (esquerda). m = matriz [a,b,c,d,e,f] */
-function __drawGlyphs(str, x, y, size, bold, italic, r, g, b, a, m, spacing, sx) {
-  __fontInit();
-  if (a <= 0 || !str) return;
-  var gl = FONT.glyphs, sc = size / FONT.size, top = y - FONT.ascent * sc, tex = FONT.tex;
-  var ma = m[0], mb = m[1], mc = m[2], md = m[3], me = m[4], mf = m[5];
-  var pen = x, sh = italic ? 0.2 : 0, sxs = sx || 1;
+/* desenha texto: (x,y) = ponto na linha de base (esquerda). m = matriz [a,b,c,d,e,f]
+   Os quads dos glifos ficam em cache (coordenadas locais) e vao para o C numa chamada so. */
+var __glyphRunCache = new Map();
+function __glyphRun(str, size, bold, italic, spacing, sxs) {
+  var key = str + '\u0001' + size + '\u0001' + (bold ? 1 : 0) + (italic ? 1 : 0) + '\u0001' + (spacing || 0) + '\u0001' + sxs;
+  var run = __glyphRunCache.get(key);
+  if (run) return run;
+  var gl = FONT.glyphs, sc = size / FONT.size, top = -FONT.ascent * sc;
+  var pen = 0, sh = italic ? 0.2 : 0;
   var passes = bold ? 2 : 1, boff = Math.max(0.6, size / 22);
+  var buf = new Float32Array(str.length * passes * 12), n = 0;
   for (var i = 0; i < str.length; i++) {
     var code = str.charCodeAt(i);
     var gi = GLYPH.get(code); if (gi === undefined) gi = FONT.q;
@@ -74,20 +77,30 @@ function __drawGlyphs(str, x, y, size, bold, italic, r, g, b, a, m, spacing, sx)
     if (code !== 32 && code !== 160) {
       var gw = gl[gi + 3], gh = gl[gi + 4];
       var x0 = pen + gl[gi + 5] * sc * sxs, y0 = top + gl[gi + 6] * sc, x1 = x0 + gw * sc * sxs, y1 = y0 + gh * sc;
-      var u0 = gl[gi + 1], v0 = gl[gi + 2], u1 = u0 + gw, v1 = v0 + gh;
+      var u0 = gl[gi + 1], v0 = gl[gi + 2];
       for (var p = 0; p < passes; p++) {
-        var ox = p * boff;
-        var ax = x0 + ox + sh * (y - y0), bx = x1 + ox + sh * (y - y0), cx = x1 + ox + sh * (y - y1), dx = x0 + ox + sh * (y - y1);
-        N.texQuad(tex,
-          ma * ax + mc * y0 + me, mb * ax + md * y0 + mf,
-          ma * bx + mc * y0 + me, mb * bx + md * y0 + mf,
-          ma * cx + mc * y1 + me, mb * cx + md * y1 + mf,
-          ma * dx + mc * y1 + me, mb * dx + md * y1 + mf,
-          u0, v0, u1, v1, r, g, b, a, 1);
+        var ox = p * boff, o = n * 12;
+        buf[o] = x0 + ox - sh * y0; buf[o + 1] = y0;
+        buf[o + 2] = x1 + ox - sh * y0; buf[o + 3] = y0;
+        buf[o + 4] = x1 + ox - sh * y1; buf[o + 5] = y1;
+        buf[o + 6] = x0 + ox - sh * y1; buf[o + 7] = y1;
+        buf[o + 8] = u0; buf[o + 9] = v0; buf[o + 10] = u0 + gw; buf[o + 11] = v0 + gh;
+        n++;
       }
     }
     pen += adv + (spacing || 0);
   }
+  run = { buf: buf, n: n };
+  if (__glyphRunCache.size > 600) __glyphRunCache.clear();
+  __glyphRunCache.set(key, run);
+  return run;
+}
+function __drawGlyphs(str, x, y, size, bold, italic, r, g, b, a, m, spacing, sx) {
+  __fontInit();
+  if (a <= 0 || !str) return;
+  var run = __glyphRun(str, size, bold, italic, spacing, sx || 1);
+  if (!run.n) return;
+  N.texQuadsM(FONT.tex, run.buf, run.n, m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], r, g, b, a, 1);
 }
 
 /* ---------- gradientes e padroes ---------- */
@@ -209,10 +222,17 @@ function __isConvex(p) {
   }
   return true;
 }
-/* devolve lista de indices (triplas) */
+/* devolve lista de indices (triplas) - poligonos grandes sao triangulados em C */
+var __TRI_IN = new Float32Array(8192), __TRI_OUT = new Int32Array(3 * 4096);
 function __triangulate(p) {
   var n = p.length / 2, out = [];
   if (n < 3) return out;
+  if (n <= 4096) {
+    if (n * 2 > __TRI_IN.length) __TRI_IN = new Float32Array(n * 2);
+    __TRI_IN.set(p);
+    var cnt = N.triangulate(__TRI_IN, n, __TRI_OUT);
+    return __TRI_OUT.subarray(0, cnt);
+  }
   if (__isConvex(p)) { for (var i = 1; i < n - 1; i++) out.push(0, i, i + 1); return out; }
   var idx = []; for (var k = 0; k < n; k++) idx.push(k);
   if (__area(p) < 0) idx.reverse();
@@ -297,7 +317,7 @@ Object.defineProperty(C2, 'textRendering', { get: function () { return 'auto'; }
 C2.setLineDash = function (a) { this._s.dash = Array.isArray(a) ? a.map(Number).filter(function (x) { return x >= 0; }) : []; if (this._s.dash.length % 2) this._s.dash = this._s.dash.concat(this._s.dash); };
 C2.getLineDash = function () { return this._s.dash.slice(); };
 
-C2.save = function () { var s = this._s, c = {}; for (var k in s) c[k] = s[k]; c.m = s.m.slice(); c.clip = s.clip ? s.clip.slice() : null; this._stack.push(c); };
+C2.save = function () { var s = this._s, c = Object.assign({}, s); c.m = s.m.slice(); this._stack.push(c); };
 C2.restore = function () {
   if (!this._stack.length) return;
   var old = this._s.clip;
@@ -343,11 +363,17 @@ C2.arc = function (x, y, r, a0, a1, ccw) {
   if (!ccw) { if (sweep >= TAU) sweep = TAU; else if (sweep < 0) { sweep = sweep % TAU; if (sweep < 0) sweep += TAU; } }
   else { if (sweep <= -TAU) sweep = -TAU; else if (sweep > 0) { sweep = sweep % TAU; if (sweep > 0) sweep -= TAU; } }
   var n = Math.max(2, Math.ceil(this._segs(r) * Math.abs(sweep) / TAU));
-  for (var i = 0; i <= n; i++) {
-    var a = a0 + sweep * i / n, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
-    if (i === 0) { if (!this._cur || this._cur.closed) this.moveTo(px, py); else this.lineTo(px, py); }
-    else this.lineTo(px, py);
+  var ca = Math.cos(a0), sa = Math.sin(a0), d = sweep / n, cd = Math.cos(d), sd = Math.sin(d);
+  var px = x + ca * r, py = y + sa * r;
+  if (!this._cur || this._cur.closed) this.moveTo(px, py); else this.lineTo(px, py);
+  var m = this._s.m, c = this._cur.p;
+  for (var i = 1; i <= n; i++) {
+    var nc = ca * cd - sa * sd; sa = sa * cd + ca * sd; ca = nc;
+    if (i === n) { ca = Math.cos(a0 + sweep); sa = Math.sin(a0 + sweep); }
+    var ux = x + ca * r, uy = y + sa * r;
+    c.push(m[0] * ux + m[2] * uy + m[4], m[1] * ux + m[3] * uy + m[5]);
   }
+  this._cur.ux = x + ca * r; this._cur.uy = y + sa * r;
 };
 C2.ellipse = function (x, y, rx, ry, rot, a0, a1, ccw) {
   x = +x; y = +y; rx = +rx; ry = +ry; rot = +rot || 0; a0 = +a0; a1 = +a1;
@@ -433,22 +459,129 @@ C2._solid = function (key) {
   if (this._s.gco === 'destination-out' || this._s.gco === 'copy' && false) return [0, 0, 0, 0];
   return [c[0], c[1], c[2], a];
 };
+/* corta o poligono (lista plana x,y + t por vertice) pela reta t = v, mantendo o lado (keepAbove) */
+function __clipT(P, T, v, keepAbove) {
+  var outP = [], outT = [], n = T.length;
+  for (var i = 0; i < n; i++) {
+    var j = (i + 1) % n, ti = T[i], tj = T[j];
+    var ini = keepAbove ? ti >= v : ti <= v, inj = keepAbove ? tj >= v : tj <= v;
+    if (ini) { outP.push(P[i * 2], P[i * 2 + 1]); outT.push(ti); }
+    if (ini !== inj) { var f = (v - ti) / (tj - ti); outP.push(P[i * 2] + (P[j * 2] - P[i * 2]) * f, P[i * 2 + 1] + (P[j * 2 + 1] - P[i * 2 + 1]) * f); outT.push(v); }
+  }
+  return [outP, outT];
+}
+function __gradColorInto(style, t, ga, o) {
+  var s = style._stops, n = s.length, c;
+  if (t <= s[0][0]) c = s[0][1];
+  else if (t >= s[n - 1][0]) c = s[n - 1][1];
+  else {
+    for (var i = 1; i < n; i++) if (t <= s[i][0]) break;
+    var A = s[i - 1], B = s[i], f = (t - A[0]) / ((B[0] - A[0]) || 1), a1 = A[1], b1 = B[1];
+    TC[o] = a1[0] + (b1[0] - a1[0]) * f; TC[o + 1] = a1[1] + (b1[1] - a1[1]) * f; TC[o + 2] = a1[2] + (b1[2] - a1[2]) * f; TC[o + 3] = (a1[3] + (b1[3] - a1[3]) * f) * 255 * ga;
+    return;
+  }
+  TC[o] = c[0]; TC[o + 1] = c[1]; TC[o + 2] = c[2]; TC[o + 3] = c[3] * 255 * ga;
+}
+function __triCt(style, ga, ax, ay, ta, bx, by, tb, cx, cy, tc) {
+  if (TCn === 1024) __triCFlush();
+  var o = TCn * 18;
+  TC[o] = ax; TC[o + 1] = ay; __gradColorInto(style, ta, ga, o + 2);
+  TC[o + 6] = bx; TC[o + 7] = by; __gradColorInto(style, tb, ga, o + 8);
+  TC[o + 12] = cx; TC[o + 13] = cy; __gradColorInto(style, tc, ga, o + 14);
+  TCn++;
+}
+/* gradiente radial concentrico -> textura 64x64 em cache (muito mais rapido que subdividir) */
+var __radTexCache = new Map();
+function __radialTexFor(style) {
+  var a = style._a;
+  if (a[0] !== a[3] || a[1] !== a[4] || !(a[5] > 0) || a[2] < 0 || a[2] >= a[5]) return -1;
+  var key = (a[2] / a[5]).toFixed(3);
+  for (var i = 0; i < style._stops.length; i++) { var st = style._stops[i]; key += '|' + st[0].toFixed(3) + ',' + st[1].join(','); }
+  var t = __radTexCache.get(key);
+  if (t !== undefined) return t;
+  var arr = new Float32Array(style._stops.length * 5);
+  style._stops.forEach(function (st, k) { arr[k * 5] = st[0]; arr[k * 5 + 1] = st[1][0]; arr[k * 5 + 2] = st[1][1]; arr[k * 5 + 3] = st[1][2]; arr[k * 5 + 4] = st[1][3]; });
+  t = N.radialTex(a[2] / a[5], arr, style._stops.length);
+  if (__radTexCache.size > 48) { __radTexCache.forEach(function (v) { if (v >= 0) N.texFree(v); }); __radTexCache.clear(); }
+  __radTexCache.set(key, t);
+  return t;
+}
+/* fillRect com gradiente radial: quad texturizado na area do circulo + retangulos com a cor final fora dele */
+C2._radialRect = function (style, x, y, w, h) {
+  var tex = __radialTexFor(style); if (tex < 0) return false;
+  var a = style._a, cx = a[0], cy = a[1], r = a[5], ga = this._s.globalAlpha;
+  if (w < 0) { x += w; w = -w; } if (h < 0) { y += h; h = -h; }
+  var bx0 = Math.max(x, cx - r), by0 = Math.max(y, cy - r), bx1 = Math.min(x + w, cx + r), by1 = Math.min(y + h, cy + r);
+  var m = this._s.m, al = Math.round(255 * ga);
+  var self = this, last = style._stops[style._stops.length - 1][1];
+  var solid = function (x0, y0, x1, y1) { if (x1 > x0 && y1 > y0 && last[3] > 0) self._quad(x0, y0, x1 - x0, y1 - y0, [last[0], last[1], last[2], last[3] * 255 * ga]); };
+  if (bx1 > bx0 && by1 > by0) {
+    var u0 = (bx0 - (cx - r)) / (2 * r) * 64, v0 = (by0 - (cy - r)) / (2 * r) * 64, u1 = (bx1 - (cx - r)) / (2 * r) * 64, v1 = (by1 - (cy - r)) / (2 * r) * 64;
+    N.texQuad(tex, m[0] * bx0 + m[2] * by0 + m[4], m[1] * bx0 + m[3] * by0 + m[5], m[0] * bx1 + m[2] * by0 + m[4], m[1] * bx1 + m[3] * by0 + m[5],
+      m[0] * bx1 + m[2] * by1 + m[4], m[1] * bx1 + m[3] * by1 + m[5], m[0] * bx0 + m[2] * by1 + m[4], m[1] * bx0 + m[3] * by1 + m[5], u0, v0, u1, v1, 255, 255, 255, al, 1);
+    solid(x, y, x + w, by0); solid(x, by1, x + w, y + h); solid(x, by0, bx0, by1); solid(bx1, by0, x + w, by1);
+  } else solid(x, y, x + w, y + h);
+  __touchCanvas(this.canvas);
+  return true;
+};
+/* caminho = circulo concentrico ao gradiente que termina transparente: tambem vira textura */
+C2._radialFast = function (style, pts, idx) {
+  var a = style._a, st = style._stops; if (!st.length || st[st.length - 1][1][3] > 0.01) return false;
+  if (a[0] !== a[3] || a[1] !== a[4]) return false;
+  var m = this._s.m;
+  if (m[1] !== 0 || m[2] !== 0) return false;
+  var cxs = m[0] * a[3] + m[4], cys = m[3] * a[4] + m[5], rs = a[5] * Math.abs(m[0]);
+  /* todos os pontos dentro do circulo do gradiente (com folga) e o caminho cobre quase todo o circulo? */
+  var minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
+  for (var i = 0; i < pts.length; i += 2) { var px = pts[i], py = pts[i + 1]; if (px < minx) minx = px; if (px > maxx) maxx = px; if (py < miny) miny = py; if (py > maxy) maxy = py; }
+  if (minx > cxs - rs * 0.97 || maxx < cxs + rs * 0.97 || miny > cys - rs * 0.97 || maxy < cys + rs * 0.97) return false;
+  if (pts.length < 16) return false;
+  var tex = __radialTexFor(style); if (tex < 0) return false;
+  var al = Math.round(255 * this._s.globalAlpha);
+  N.texQuad(tex, cxs - rs, cys - rs, cxs + rs, cys - rs, cxs + rs, cys + rs, cxs - rs, cys + rs, 0, 0, 64, 64, 255, 255, 255, al, 1);
+  __touchCanvas(this.canvas);
+  return true;
+};
 C2._fillTris = function (pts, idx, key) {
   var style = this._s[key];
   if (style instanceof CanvasGradient) {
     var ev = style._prep(this._s.m), ga = this._s.globalAlpha;
-    var col = function (x, y) { return style._at(ev(x, y), ga); };
+    if (!style._stops.length) return;
+    if (style._type === 'linear') {
+      /* entre duas paradas a cor varia linearmente: o Gouraud do GS e exato. So corta nas paradas. */
+      var offs = []; style._stops.forEach(function (st) { if (offs[offs.length - 1] !== st[0]) offs.push(st[0]); });
+      for (var i = 0; i < idx.length; i += 3) {
+        var a = idx[i] * 2, b = idx[i + 1] * 2, c = idx[i + 2] * 2;
+        var P = [pts[a], pts[a + 1], pts[b], pts[b + 1], pts[c], pts[c + 1]];
+        var T = [ev(P[0], P[1]), ev(P[2], P[3]), ev(P[4], P[5])];
+        var tmin = Math.min(T[0], T[1], T[2]), tmax = Math.max(T[0], T[1], T[2]);
+        var cuts = []; for (var k = 0; k < offs.length; k++) if (offs[k] > tmin && offs[k] < tmax) cuts.push(offs[k]);
+        if (!cuts.length) { __triCt(style, ga, P[0], P[1], T[0], P[2], P[3], T[1], P[4], P[5], T[2]); continue; }
+        var restP = P, restT = T;
+        for (var q = 0; q <= cuts.length; q++) {
+          var piece;
+          if (q < cuts.length) { piece = __clipT(restP, restT, cuts[q], false); var r2 = __clipT(restP, restT, cuts[q], true); restP = r2[0]; restT = r2[1]; }
+          else piece = [restP, restT];
+          var pp = piece[0], pt = piece[1];
+          for (var f = 1; f + 1 < pt.length; f++) __triCt(style, ga, pp[0], pp[1], pt[0], pp[f * 2], pp[f * 2 + 1], pt[f], pp[f * 2 + 2], pp[f * 2 + 3], pt[f + 1]);
+        }
+      }
+      __triCFlush();
+      return;
+    }
+    /* radial/conico: subdivide (pouco) */
+    if (this._radialFast(style, pts, idx)) return;
     var sub = function (ax, ay, bx, by, cx, cy, depth) {
       var big = Math.max(Math.abs(ax - bx) + Math.abs(ay - by), Math.abs(bx - cx) + Math.abs(by - cy), Math.abs(cx - ax) + Math.abs(cy - ay));
-      if (depth < 4 && big > 48) {
+      if (depth < 3 && big > 40) {
         var abx = (ax + bx) / 2, aby = (ay + by) / 2, bcx = (bx + cx) / 2, bcy = (by + cy) / 2, cax = (cx + ax) / 2, cay = (cy + ay) / 2;
         sub(ax, ay, abx, aby, cax, cay, depth + 1); sub(abx, aby, bx, by, bcx, bcy, depth + 1);
         sub(cax, cay, bcx, bcy, cx, cy, depth + 1); sub(abx, aby, bcx, bcy, cax, cay, depth + 1);
         return;
       }
-      __triC(ax, ay, col(ax, ay), bx, by, col(bx, by), cx, cy, col(cx, cy));
+      __triCt(style, ga, ax, ay, ev(ax, ay), bx, by, ev(bx, by), cx, cy, ev(cx, cy));
     };
-    for (var i = 0; i < idx.length; i += 3) { var a = idx[i] * 2, b = idx[i + 1] * 2, c = idx[i + 2] * 2; sub(pts[a], pts[a + 1], pts[b], pts[b + 1], pts[c], pts[c + 1], 0); }
+    for (var i3 = 0; i3 < idx.length; i3 += 3) { var a3 = idx[i3] * 2, b3 = idx[i3 + 1] * 2, c3 = idx[i3 + 2] * 2; sub(pts[a3], pts[a3 + 1], pts[b3], pts[b3 + 1], pts[c3], pts[c3 + 1], 0); }
     __triCFlush();
     return;
   }
@@ -627,7 +760,8 @@ C2.fillRect = function (x, y, w, h) {
   var style = this._s.fillStyle;
   if (style instanceof CanvasPattern) { this._patternRect(x, y, w, h); return; }
   if (style instanceof CanvasGradient) {
-    var pts = [], m = this._s.m, gx = 4, gy = 4, idx = [];
+    if (style._type === 'radial' && this._radialRect(style, x, y, w, h)) return;
+    var pts = [], m = this._s.m, gx = style._type === 'linear' ? 1 : 4, gy = gx, idx = [];
     for (var j = 0; j <= gy; j++) for (var i = 0; i <= gx; i++) { var ux = x + w * i / gx, uy = y + h * j / gy; pts.push(m[0] * ux + m[2] * uy + m[4], m[1] * ux + m[3] * uy + m[5]); }
     for (var j2 = 0; j2 < gy; j2++) for (var i2 = 0; i2 < gx; i2++) { var a = j2 * (gx + 1) + i2; idx.push(a, a + 1, a + gx + 2, a, a + gx + 2, a + gx + 1); }
     if (this._covers(x, y, w, h) && style._stops.every(function (s) { return s[1][3] >= 1; }) && this._s.globalAlpha >= 1) this._reset();
@@ -688,10 +822,10 @@ C2._img = function (src, sx, sy, sw, sh, dx, dy, dw, dh) {
   var m = this._s.m, a = Math.round(255 * this._s.globalAlpha);
   if (a <= 0) return;
   if (src.tex !== undefined) {
-    var X = [dx, dx + dw, dx + dw, dx], Y = [dy, dy, dy + dh, dy + dh], q = [];
-    for (var i = 0; i < 4; i++) q.push(m[0] * X[i] + m[2] * Y[i] + m[4], m[1] * X[i] + m[3] * Y[i] + m[5]);
-    var sm = this._s.smooth && (Math.abs(dw - sw) > 0.01 || Math.abs(dh - sh) > 0.01 || m[1] !== 0 || m[2] !== 0 || m[4] !== Math.floor(m[4]) || dx !== Math.floor(dx)) ? 1 : 0;
-    N.texQuad(src.tex, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], sx, sy, sx + sw, sy + sh, 255, 255, 255, a, sm);
+    var m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5], ex = dx + dw, ey = dy + dh;
+    var sm = this._s.smooth && (dw - sw > 0.01 || sw - dw > 0.01 || dh - sh > 0.01 || sh - dh > 0.01 || m1 !== 0 || m2 !== 0 || (m4 | 0) !== m4 || (dx | 0) !== dx) ? 1 : 0;
+    N.texQuad(src.tex, m0 * dx + m2 * dy + m4, m1 * dx + m3 * dy + m5, m0 * ex + m2 * dy + m4, m1 * ex + m3 * dy + m5,
+      m0 * ex + m2 * ey + m4, m1 * ex + m3 * ey + m5, m0 * dx + m2 * ey + m4, m1 * dx + m3 * ey + m5, sx, sy, sx + sw, sy + sh, 255, 255, 255, a, sm);
   } else {
     /* canvas dentro de canvas: replay com recorte no retangulo de destino */
     var sxs = dw / sw, sys = dh / sh;
@@ -799,8 +933,13 @@ G.ImageData = ImageData;
 var __gidWarn = false;
 C2.createImageData = function (w, h) { if (typeof w === 'object') return new ImageData(w.width, w.height); return new ImageData(Math.abs(Math.floor(w)) || 1, Math.abs(Math.floor(h)) || 1); };
 C2.getImageData = function (x, y, w, h) {
-  if (!__gidWarn) { __gidWarn = true; console.warn('getImageData: o PS2 nao consegue ler pixels da GPU; devolvendo pixels transparentes'); }
-  return new ImageData(Math.max(1, Math.floor(w)), Math.max(1, Math.floor(h)));
+  x = Math.floor(+x || 0); y = Math.floor(+y || 0); w = Math.max(1, Math.floor(+w || 1)); h = Math.max(1, Math.floor(+h || 1));
+  var img = new ImageData(w, h);
+  __triFlush(); __triCFlush();
+  var ab = N.readPixels ? N.readPixels(this.canvas._cid, x, y, w, h) : null;
+  if (ab) img.data.set(new Uint8Array(ab));
+  else if (!__gidWarn) { __gidWarn = true; console.warn('getImageData: area grande demais para ler'); }
+  return img;
 };
 C2.putImageData = function (img, dx, dy, dirX, dirY, dirW, dirH) {
   var w = img.width, h = img.height;
@@ -847,11 +986,12 @@ __defElem('HTMLCanvasElement', ['canvas'], {
   _attrChanged: function (n) { if (n === 'width' || n === 'height') { N.canvasReset(this._cid); if (this._ctx) this._ctx._resetAll(); } },
   getContext: function (type) {
     type = String(type).toLowerCase();
-    if (type === '2d') { if (!this._ctx) this._ctx = new CanvasRenderingContext2D(this); return this._ctx; }
-    if (type.indexOf('webgl') >= 0 || type === 'experimental-webgl' || type === 'webgpu') {
-      if (!this._glWarn) { this._glWarn = true; console.warn('WebGL nao e suportado no PS2 - use canvas 2D'); }
-      return null;
+    if (type === '2d') { if (this._gl) return null; if (!this._ctx) this._ctx = new CanvasRenderingContext2D(this); return this._ctx; }
+    if (type === 'webgl' || type === 'experimental-webgl' || type === 'webgl2') {
+      if (this._ctx) return null;
+      return __glGetContext(this, type, arguments[1]);
     }
+    if (type === 'webgpu') return null;
     if (type === 'bitmaprenderer') return { transferFromImageBitmap: function () {} };
     return null;
   },

@@ -50492,6 +50492,32 @@ static JSValue js_math_random(JSContext *ctx, JSValueConst this_val,
     return __JS_NewFloat64(ctx, u.d - 1.0);
 }
 
+#ifdef _EE
+/* o EE so tem FPU de precisao simples: double em software e muito lento.
+   Para trigonometria (jogos) a precisao de float basta. */
+static double ps2_fsin(double x){ return (double)sinf((float)x); }
+static double ps2_fcos(double x){ return (double)cosf((float)x); }
+static double ps2_ftan(double x){ return (double)tanf((float)x); }
+static double ps2_fasin(double x){ return (double)asinf((float)x); }
+static double ps2_facos(double x){ return (double)acosf((float)x); }
+static double ps2_fatan(double x){ return (double)atanf((float)x); }
+static double ps2_fatan2(double y, double x){ return (double)atan2f((float)y, (float)x); }
+#define H2P_SIN ps2_fsin
+#define H2P_COS ps2_fcos
+#define H2P_TAN ps2_ftan
+#define H2P_ASIN ps2_fasin
+#define H2P_ACOS ps2_facos
+#define H2P_ATAN ps2_fatan
+#define H2P_ATAN2 ps2_fatan2
+#else
+#define H2P_SIN sin
+#define H2P_COS cos
+#define H2P_TAN tan
+#define H2P_ASIN asin
+#define H2P_ACOS acos
+#define H2P_ATAN atan
+#define H2P_ATAN2 atan2
+#endif
 static const JSCFunctionListEntry js_math_funcs[] = {
     JS_CFUNC_MAGIC_DEF("min", 2, js_math_min_max, 0 ),
     JS_CFUNC_MAGIC_DEF("max", 2, js_math_min_max, 1 ),
@@ -50501,16 +50527,16 @@ static const JSCFunctionListEntry js_math_funcs[] = {
     JS_CFUNC_SPECIAL_DEF("round", 1, f_f, js_math_round ),
     JS_CFUNC_SPECIAL_DEF("sqrt", 1, f_f, sqrt ),
 
-    JS_CFUNC_SPECIAL_DEF("acos", 1, f_f, acos ),
-    JS_CFUNC_SPECIAL_DEF("asin", 1, f_f, asin ),
-    JS_CFUNC_SPECIAL_DEF("atan", 1, f_f, atan ),
-    JS_CFUNC_SPECIAL_DEF("atan2", 2, f_f_f, atan2 ),
-    JS_CFUNC_SPECIAL_DEF("cos", 1, f_f, cos ),
+    JS_CFUNC_SPECIAL_DEF("acos", 1, f_f, H2P_ACOS ),
+    JS_CFUNC_SPECIAL_DEF("asin", 1, f_f, H2P_ASIN ),
+    JS_CFUNC_SPECIAL_DEF("atan", 1, f_f, H2P_ATAN ),
+    JS_CFUNC_SPECIAL_DEF("atan2", 2, f_f_f, H2P_ATAN2 ),
+    JS_CFUNC_SPECIAL_DEF("cos", 1, f_f, H2P_COS ),
     JS_CFUNC_SPECIAL_DEF("exp", 1, f_f, exp ),
     JS_CFUNC_SPECIAL_DEF("log", 1, f_f, log ),
     JS_CFUNC_SPECIAL_DEF("pow", 2, f_f_f, js_pow ),
-    JS_CFUNC_SPECIAL_DEF("sin", 1, f_f, sin ),
-    JS_CFUNC_SPECIAL_DEF("tan", 1, f_f, tan ),
+    JS_CFUNC_SPECIAL_DEF("sin", 1, f_f, H2P_SIN ),
+    JS_CFUNC_SPECIAL_DEF("tan", 1, f_f, H2P_TAN ),
     /* ES6 */
     JS_CFUNC_SPECIAL_DEF("trunc", 1, f_f, trunc ),
     JS_CFUNC_SPECIAL_DEF("sign", 1, f_f, js_math_sign ),

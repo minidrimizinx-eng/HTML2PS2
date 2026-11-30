@@ -157,19 +157,23 @@ G.__h2p_frame = function () {
   }
   if (__lastFrame) { var dt = now - __lastFrame; if (dt > 0) __fps = __fps * 0.9 + (1000 / dt) * 0.1; }
   __lastFrame = now;
+  var p0 = N.now();
   try { __pollInput(now); } catch (e) { __reportError(e); }
   __runTimers(now);
+  var p1 = N.now();
   if (__raf.length) {
     var list = __raf; __raf = [];
     var ts = performance.now();
     for (var i = 0; i < list.length; i++) { try { list[i].fn(ts); } catch (e) { __reportError(e); } }
   }
-  __lsFlush(N.now());
+  var p2 = N.now();
+  __lsFlush(p2);
   try {
     __ensureLayout();
     if (__animActive) __dirty = true;
     if (__needPaint) __paintDOM();
   } catch (e) { __reportError(e); __dirty = false; __needPaint = false; }
+  var p3 = N.now();
   var bg = __pageBg();
   N.frameBegin(bg[0], bg[1], bg[2]);
   __curTarget = -1;
@@ -179,5 +183,12 @@ G.__h2p_frame = function () {
   }
   __drawCursor();
   __drawOverlay(now);
+  var p4 = N.now();
   N.frameEnd();
+  __glFrame++;
+  var p5 = N.now();
+  var pr = [p1 - p0, p2 - p1, p3 - p2, p4 - p3, p5 - p4];
+  for (var k = 0; k < 5; k++) __prof[k] = __prof[k] * 0.9 + pr[k] * 0.1;
+  if (N.glTime) __prof[5] = __prof[5] * 0.9 + N.glTime() * 0.1;
 };
+var __prof = [0, 0, 0, 0, 0, 0];

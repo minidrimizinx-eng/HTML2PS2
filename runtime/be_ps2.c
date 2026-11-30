@@ -20,8 +20,11 @@ static GSGLOBAL *gs;
 static int skip_draw = 0;
 
 /* ---------------- video ---------------- */
-void be_init(int *w, int *h){
-    SifInitRpc(0);
+static int video_on = 0, zbuf_on = 0;
+/* inicializa o GS. zbuf = 1 aloca o Z-buffer (16 bits) usado pelo WebGL */
+void be_video(int zbuf){
+    if(video_on) return;
+    video_on = 1; zbuf_on = zbuf ? 1 : 0;
     gs = gsKit_init_global();
     gs->Mode = GS_MODE_NTSC;
     gs->Interlace = GS_INTERLACED;
@@ -30,7 +33,7 @@ void be_init(int *w, int *h){
     gs->Height = 448;
     gs->PSM = GS_PSM_CT32;
     gs->PSMZ = GS_PSMZ_16S;
-    gs->ZBuffering = GS_SETTING_OFF;
+    gs->ZBuffering = zbuf_on ? GS_SETTING_ON : GS_SETTING_OFF;
     gs->DoubleBuffering = GS_SETTING_ON;
     gs->PrimAlphaEnable = GS_SETTING_ON;
     gs->Dithering = GS_SETTING_OFF;
@@ -43,6 +46,9 @@ void be_init(int *w, int *h){
     gsKit_set_test(gs, GS_ATEST_OFF);
     gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
     gsKit_set_clamp(gs, GS_CMODE_CLAMP);
+}
+void be_init(int *w, int *h){
+    SifInitRpc(0);
     *w = 640; *h = 448;
 
     /* controles */
@@ -54,6 +60,7 @@ void be_init(int *w, int *h){
 }
 
 void be_begin(int r, int g, int b){
+    if(!video_on) be_video(0);
     gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
     gsKit_set_scissor(gs, GS_SCISSOR_RESET);
     skip_draw = 0;
@@ -128,6 +135,93 @@ void be_texquad(int id, const float *xy, const float *uv, const unsigned char *r
         xy[4], xy[5], 0, uv[2], uv[3], c);
 }
 
+/* ---------------- 3D (WebGL) ---------------- */
+static void gs_reg(u64 val, u64 reg){
+    u64 *p = gsKit_heap_alloc(gs, 1, 16, GIF_AD);
+    p[0] = GIF_TAG_AD(1);
+    p[1] = GIF_AD;
+    p[2] = val;
+    p[3] = reg + gs->PrimContext;
+}
+static void set_test3d(int ztest, int atest){
+    /* ZTE sempre 1 (bug de revisao do GS); ZTST 1 = sempre, 2 = maior-ou-igual. ATST 5 = maior-ou-igual a AREF */
+    gs_reg(GS_SETREG_TEST(atest ? 1 : 0, 5, 0x40, 0, 0, 0, 1, (ztest && zbuf_on) ? 2 : 1), GS_TEST_1);
+}
+static void set_zmask(int mask){
+    if(!zbuf_on) return;
+    gs_reg(GS_SETREG_ZBUF(gs->ZBuffer / 8192, gs->PSMZ & 0xF, mask ? 1 : 0), GS_ZBUF_1);
+}
+static u64 blend_of(int bm){
+    switch(bm){
+    case 1: return GS_SETREG_ALPHA(0, 2, 2, 2, 0x80);   /* opaco: Cs */
+    case 2: return GS_SETREG_ALPHA(0, 2, 0, 1, 0);      /* aditivo: Cs*As + Cd */
+    case 3: return GS_SETREG_ALPHA(0, 2, 2, 1, 0x80);   /* aditivo: Cs + Cd */
+    default: return BLEND_NORMAL;
+    }
+}
+static inline u32 zint(float z){
+    if(!(z > 0.0f)) z = 0.0f; if(z > 1.0f) z = 1.0f;
+    return 1u + (u32)((1.0f - z) * 65533.0f);           /* perto = maior (teste GEQUAL) */
+}
+static inline int pow2ceil(int v){ int p = 1; while(p < v) p <<= 1; return p; }
+#define T3D_CHUNK 96
+static GSPRIMSTQPOINT stq_buf[T3D_CHUNK] __attribute__((aligned(16)));
+static GSPRIMPOINT pt_buf[T3D_CHUNK] __attribute__((aligned(16)));
+void be_zclear(int x0, int y0, int x1, int y1){
+    if(!zbuf_on || skip_draw) return;
+    if(x0 < 0) x0 = 0; if(y0 < 0) y0 = 0; if(x1 > 639) x1 = 639; if(y1 > 447) y1 = 447;
+    if(x1 < x0 || y1 < y0) return;
+    /* sprite com alpha 0 e z 0: a cor fica igual (blend normal) e o z volta ao fundo */
+    set_test3d(0, 0);
+    gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+    gsKit_prim_sprite(gs, x0, y0, x1 + 1, y1 + 1, 0, GS_SETREG_RGBAQ(0, 0, 0, 0, 0));
+}
+void be_tris3d(const float *v, int n, int id, int flags){
+    if(skip_draw || n <= 0) return;
+    PTex *t = (id >= 0 && id < MAXT && tex[id].used) ? &tex[id] : NULL;
+    set_test3d(flags & 4, flags & 128);
+    set_zmask(!(flags & 8));
+    gsKit_set_primalpha(gs, blend_of((flags >> 4) & 7), 0);
+    int nv = n * 3;
+    if(t){
+        t->t.Filter = (flags & 1) ? GS_FILTER_LINEAR : GS_FILTER_NEAREST;
+        gsKit_TexManager_bind(gs, &t->t);
+        if(flags & 2) gs_reg(GS_SETREG_CLAMP(0, 0, 0, 0, 0, 0), GS_CLAMP_1);
+        else gs_reg(GS_SETREG_CLAMP(2, 2, 0, t->w - 1, 0, t->h - 1), GS_CLAMP_1);
+        float fs = (float)t->w / (float)pow2ceil(t->t.Width), ft = (float)t->h / (float)pow2ceil(t->t.Height);
+        for(int base = 0; base < nv; base += T3D_CHUNK){
+            int cnt = nv - base; if(cnt > T3D_CHUNK) cnt = T3D_CHUNK;
+            int bad_tri = 0;
+            for(int k=0;k<cnt;k++){
+                const float *s = v + (base + k) * 10;
+                if(bad(s[0]) || bad(s[1])) bad_tri = 1;
+                float q = s[3];
+                int r = (int)s[4], g = (int)s[5], b = (int)s[6], a = (int)s[7];
+                stq_buf[k].rgbaq = color_to_RGBAQ((r + 1) >> 1, (g + 1) >> 1, (b + 1) >> 1, (a + 1) >> 1, q);
+                stq_buf[k].stq = vertex_to_STQ(s[8] * fs * q, s[9] * ft * q);
+                stq_buf[k].xyz2 = vertex_to_XYZ2(gs, s[0], s[1], zint(s[2]));
+            }
+            if(!bad_tri) gsKit_prim_list_triangle_goraud_texture_stq_3d(gs, &t->t, cnt, stq_buf);
+        }
+    } else {
+        for(int base = 0; base < nv; base += T3D_CHUNK){
+            int cnt = nv - base; if(cnt > T3D_CHUNK) cnt = T3D_CHUNK;
+            int bad_tri = 0;
+            for(int k=0;k<cnt;k++){
+                const float *s = v + (base + k) * 10;
+                if(bad(s[0]) || bad(s[1])) bad_tri = 1;
+                pt_buf[k].rgbaq = color_to_RGBAQ((u8)s[4], (u8)s[5], (u8)s[6], ((int)s[7] + 1) >> 1, 0.0f);
+                pt_buf[k].xyz2 = vertex_to_XYZ2(gs, s[0], s[1], zint(s[2]));
+            }
+            if(!bad_tri) gsKit_prim_list_triangle_gouraud_3d(gs, cnt, pt_buf);
+        }
+    }
+    /* volta ao estado 2D */
+    set_test3d(0, 0);
+    set_zmask(0);
+    gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+}
+
 /* ---------------- controle ---------------- */
 static char padBuf[2][256] __attribute__((aligned(64)));
 static int padOpen[2] = {0, 0}, padAnalogTried[2] = {0, 0};
@@ -150,7 +244,14 @@ int be_pad(int port, int *b, int *lx, int *ly, int *rx, int *ry){
     return 1;
 }
 
-double be_now_ms(void){ return (double)clock() * 1000.0 / (double)CLOCKS_PER_SEC; }
+/* relogio de alta resolucao: registrador COUNT do EE (294.912 MHz, da a volta a cada ~14,5 s) */
+static unsigned long long clk_total = 0; static unsigned int clk_last = 0; static int clk_init = 0;
+double be_now_ms(void){
+    unsigned int c; __asm__ volatile("mfc0 %0, $9" : "=r"(c));
+    if(!clk_init){ clk_init = 1; clk_last = c; }
+    clk_total += (unsigned int)(c - clk_last); clk_last = c;
+    return (double)(clk_total / 294912ULL) + (double)(clk_total % 294912ULL) / 294912.0;
+}
 void be_log(const char *s){ printf("%s", s); }
 
 /* ---------------- GAME.PAK ---------------- */

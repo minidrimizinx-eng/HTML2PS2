@@ -219,6 +219,13 @@ function parseColor(str) {
   var c = __colorCache.get(str);
   if (c !== undefined) return c;
   var s = str.trim().toLowerCase(), r = null;
+  var fm = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*(\d*\.?\d+)\s*)?\)$/.exec(s);
+  if (fm) {
+    r = [Math.min(255, +fm[1]), Math.min(255, +fm[2]), Math.min(255, +fm[3]), fm[4] === undefined ? 1 : Math.max(0, Math.min(1, +fm[4]))];
+    if (__colorCache.size > 2000) __colorCache.clear();
+    __colorCache.set(str, r);
+    return r;
+  }
   if (s.charAt(0) === '#') {
     var h = s.slice(1);
     if (h.length === 3 || h.length === 4) {

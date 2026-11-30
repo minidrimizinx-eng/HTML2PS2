@@ -226,7 +226,11 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 		st.Files++
 		log(fmt.Sprintf("  arquivo %-40s %d bytes", rel, len(data)))
 	}
-	manifest := map[string]any{"html": htmlRel, "config": cfg, "title": title}
+	webgl := detectWebGL(entries, cfg)
+	if webgl {
+		log("  WebGL detectado: o Z-buffer do GS sera ativado")
+	}
+	manifest := map[string]any{"html": htmlRel, "config": cfg, "title": title, "webgl": webgl}
 	mj, _ := json.Marshal(manifest)
 	entries = append(entries, &pakEntry{name: "__h2p_manifest.json", data: mj})
 
@@ -275,3 +279,34 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 }
 
 var embeddedMedia = regexp.MustCompile(`data:((?:audio|video|font)/[A-Za-z0-9.+-]+|application/(?:x-)?font-[A-Za-z0-9.+-]+);base64,[A-Za-z0-9+/=]+`)
+
+// detectWebGL decide se o jogo usa WebGL. ps2.json "webgl": true/false forca; "auto" (padrao) procura
+// getContext('webgl') no codigo. Jogos Phaser tem fallback para canvas 2D (mais rapido no PS2), entao
+// no modo auto ficam no canvas 2D.
+func detectWebGL(entries []*pakEntry, cfg map[string]any) bool {
+	switch v := cfg["webgl"].(type) {
+	case bool:
+		return v
+	case string:
+		if v == "sim" || v == "true" {
+			return true
+		}
+		if v == "nao" || v == "não" || v == "false" {
+			return false
+		}
+	}
+	uses, phaser := false, false
+	for _, e := range entries {
+		if e.kind != 0 {
+			continue
+		}
+		low := bytes.ToLower(e.data)
+		if bytes.Contains(low, []byte("webgl")) {
+			uses = true
+		}
+		if bytes.Contains(e.data, []byte("Phaser.AUTO")) || bytes.Contains(e.data, []byte("Phaser.CANVAS")) || bytes.Contains(e.data, []byte("Phaser v3")) {
+			phaser = true
+		}
+	}
+	return uses && !phaser
+}

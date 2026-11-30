@@ -12,6 +12,7 @@
 #define W 640
 #define H 448
 static float fb[H][W][3];
+static float zb[H][W];
 static int sc[4] = {0,0,W-1,H-1};
 static int frame = 0;
 
@@ -19,11 +20,12 @@ typedef struct { int w, h, stride; unsigned char *px; int used; } STex;
 static STex tx[4096];
 
 void be_init(int *w, int *h){ *w = W; *h = H; }
+void be_video(int zbuf){ (void)zbuf; }
 void be_log(const char *s){ fputs(s, stderr); }
 double be_now_ms(void){ return frame * (1000.0/59.94); }
 
 void be_begin(int r, int g, int b){
-    for(int y=0;y<H;y++) for(int x=0;x<W;x++){ fb[y][x][0]=r; fb[y][x][1]=g; fb[y][x][2]=b; }
+    for(int y=0;y<H;y++) for(int x=0;x<W;x++){ fb[y][x][0]=r; fb[y][x][1]=g; fb[y][x][2]=b; zb[y][x]=0; }
     sc[0]=0; sc[1]=0; sc[2]=W-1; sc[3]=H-1;
 }
 void be_scissor(int x0,int y0,int x1,int y1){ sc[0]=x0; sc[1]=y0; sc[2]=x1; sc[3]=y1; }
@@ -33,6 +35,7 @@ static inline void blend(int x, int y, float r, float g, float b, float a){ /* a
     if(a <= 0) return; if(a > 1) a = 1;
     float *d = fb[y][x];
     d[0] += (fminf(r,255)-d[0])*a; d[1] += (fminf(g,255)-d[1])*a; d[2] += (fminf(b,255)-d[2])*a;
+    zb[y][x] = 0;   /* 2D grava z = 0 (como no GS) */
 }
 static void texel(STex *t, int x, int y, int rep, float *o){
     if(rep){ x = ((x % t->w)+t->w)%t->w; y = ((y % t->h)+t->h)%t->h; }
@@ -81,6 +84,50 @@ void be_texquad(int id, const float *xy, const float *uv, const unsigned char *r
     float a[6] = { xy[0],xy[1], xy[2],xy[3], xy[4],xy[5] }, ua[6] = { u0,v0, u1,v0, u1,v1 };
     float b[6] = { xy[0],xy[1], xy[4],xy[5], xy[6],xy[7] }, ub[6] = { u0,v0, u1,v1, u0,v1 };
     raster(a, col, ua, &tx[id], flags); raster(b, col, ub, &tx[id], flags);
+}
+/* ---- 3D ---- */
+static inline float zint(float z){ if(!(z > 0)) z = 0; if(z > 1) z = 1; return 1.f + floorf((1.f - z) * 65533.f); }
+void be_zclear(int x0, int y0, int x1, int y1){
+    for(int y=y0;y<=y1;y++) for(int x=x0;x<=x1;x++)
+        if(x>=0&&y>=0&&x<W&&y<H&&x>=sc[0]&&x<=sc[2]&&y>=sc[1]&&y<=sc[3]) zb[y][x] = 0;
+}
+static void raster3d(const float *v, STex *t, int flags){
+    float x0=v[0],y0=v[1],x1=v[10],y1=v[11],x2=v[20],y2=v[21];
+    float area = (x1-x0)*(y2-y0)-(x2-x0)*(y1-y0); if(fabsf(area) < 1e-6f) return;
+    int minx=(int)fmaxf(fmaxf(sc[0],0),floorf(fminf(x0,fminf(x1,x2)))), maxx=(int)fminf(fminf(sc[2],W-1),ceilf(fmaxf(x0,fmaxf(x1,x2))));
+    int miny=(int)fmaxf(fmaxf(sc[1],0),floorf(fminf(y0,fminf(y1,y2)))), maxy=(int)fminf(fminf(sc[3],H-1),ceilf(fmaxf(y0,fmaxf(y1,y2))));
+    float s = area > 0 ? 1.f : -1.f;
+    int tl0 = TL(x1,y1,x2,y2), tl1 = TL(x2,y2,x0,y0), tl2 = TL(x0,y0,x1,y1);
+    int bm = (flags >> 4) & 7;
+    float zi[3] = { zint(v[2]), zint(v[12]), zint(v[22]) };
+    for(int y=miny;y<=maxy;y++) for(int x=minx;x<=maxx;x++){
+        float px=x+0.5f, py=y+0.5f;
+        float E0=s*((x1-px)*(y2-py)-(x2-px)*(y1-py)), E1=s*((x2-px)*(y0-py)-(x0-px)*(y2-py)), E2=s*((x0-px)*(y1-py)-(x1-px)*(y0-py));
+        if(E0<0||E1<0||E2<0) continue;
+        if((E0==0 && !tl0) || (E1==0 && !tl1) || (E2==0 && !tl2)) continue;
+        float w0=E0*s/area, w1=E1*s/area, w2=1-w0-w1;
+        float z = floorf(w0*zi[0]+w1*zi[1]+w2*zi[2]);
+        if((flags & 4) && z < zb[y][x]) continue;
+        float c[4]; for(int i=0;i<4;i++) c[i] = w0*v[4+i]+w1*v[14+i]+w2*v[24+i];
+        float r=c[0], g=c[1], b=c[2], a=c[3]/255.f;
+        if(t){
+            float q = w0*v[3]+w1*v[13]+w2*v[23];
+            float sq = w0*v[8]*v[3]+w1*v[18]*v[13]+w2*v[28]*v[23], tq = w0*v[9]*v[3]+w1*v[19]*v[13]+w2*v[29]*v[23];
+            float tc[4]; sample(t, sq/q*t->w, tq/q*t->h, flags&1, flags&2, tc);
+            r = tc[0]*c[0]/255.f; g = tc[1]*c[1]/255.f; b = tc[2]*c[2]/255.f; a = (tc[3]/128.f)*(c[3]/255.f);
+        }
+        if((flags & 128) && a < 0.5f) continue;
+        float *d = fb[y][x];
+        if(bm == 1){ d[0]=fminf(r,255); d[1]=fminf(g,255); d[2]=fminf(b,255); }
+        else if(bm == 2){ d[0]=fminf(255,d[0]+r*a); d[1]=fminf(255,d[1]+g*a); d[2]=fminf(255,d[2]+b*a); }
+        else if(bm == 3){ d[0]=fminf(255,d[0]+r); d[1]=fminf(255,d[1]+g); d[2]=fminf(255,d[2]+b); }
+        else { if(a > 1) a = 1; if(a > 0){ d[0] += (fminf(r,255)-d[0])*a; d[1] += (fminf(g,255)-d[1])*a; d[2] += (fminf(b,255)-d[2])*a; } }
+        if(flags & 8) zb[y][x] = z;
+    }
+}
+void be_tris3d(const float *v, int n, int id, int flags){
+    STex *t = (id >= 0 && id < 4096 && tx[id].used) ? &tx[id] : NULL;
+    for(int i=0;i<n;i++) raster3d(v + i*30, t, flags);
 }
 int be_tex_new(int w, int h, int stride, void *pixels){
     for(int i=0;i<4096;i++) if(!tx[i].used){ tx[i].used=1; tx[i].w=w; tx[i].h=h; tx[i].stride=stride; tx[i].px=(unsigned char*)pixels; return i; }

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Teste WebGL 2 - terreno</title>
+<style>body{margin:0;background:#000;overflow:hidden}canvas{display:block}#hud{position:absolute;left:8px;top:6px;color:#fff;font:14px monospace}</style>
+</head><body>
+<canvas id="c" width="640" height="448"></canvas>
+<div id="hud">...</div>
+<script>
+const gl = document.getElementById('c').getContext('webgl');
+const VS = `
+attribute vec3 aPos; attribute vec3 aNor;
+uniform mat4 uP, uV, uM; uniform float uT;
+varying vec3 vW, vN; varying float vD;
+void main(){
+  vec3 p = aPos;
+  p.y += sin(p.x * 0.6 + uT) * 0.25 + cos(p.z * 0.5 + uT * 0.7) * 0.25;
+  vec4 w = uM * vec4(p, 1.0);
+  vW = w.xyz; vN = normalize(mat3(uM) * aNor);
+  vec4 e = uV * w; vD = -e.z;
+  gl_Position = uP * e;
+}`;
+const FS = `
+precision mediump float;
+struct Luz { vec3 pos; vec3 cor; };
+uniform Luz uL[3]; uniform vec3 uBase, uNevoa;
+varying vec3 vW, vN; varying float vD;
+void main(){
+  vec3 n = normalize(vN), c = uBase * 0.25;
+  for (int i = 0; i < 3; i++) {
+    vec3 d = uL[i].pos - vW; float dist = length(d);
+    float a = max(dot(n, d / dist), 0.0) / (1.0 + 0.08 * dist * dist);
+    c += uBase * uL[i].cor * a;
+  }
+  float f = smoothstep(6.0, 22.0, vD);
+  gl_FragColor = vec4(mix(c, uNevoa, f), 1.0);
+}`;
+function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if(!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(o); return o; }
+const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
+if(!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw gl.getProgramInfoLog(pr);
+gl.useProgram(pr);
+const U = n => gl.getUniformLocation(pr, n);
+// terreno 32x32 celulas (2048 triangulos), indexado
+const G = 32, S = 0.75, pos = [], nor = [], idx = [];
+for (let z = 0; z <= G; z++) for (let x = 0; x <= G; x++) { pos.push((x - G/2) * S, 0, (z - G/2) * S); nor.push(0, 1, 0); }
+for (let z = 0; z < G; z++) for (let x = 0; x < G; x++) { const a = z*(G+1)+x, b = a+1, c = a+G+1, d = c+1; idx.push(a, c, b, b, c, d); }
+function buf(data, T, tgt){ const b = gl.createBuffer(); gl.bindBuffer(tgt || gl.ARRAY_BUFFER, b); gl.bufferData(tgt || gl.ARRAY_BUFFER, new T(data), gl.STATIC_DRAW); return b; }
+const tPos = buf(pos, Float32Array), tNor = buf(nor, Float32Array), tIdx = buf(idx, Uint16Array, gl.ELEMENT_ARRAY_BUFFER);
+// cubo (24 vertices, 12 triangulos)
+const cp = [], cn = [], ci = [];
+[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].forEach((n, f) => {
+  const u = n[0] ? [0,1,0] : [1,0,0], v = [n[1]*u[2]-n[2]*u[1], n[2]*u[0]-n[0]*u[2], n[0]*u[1]-n[1]*u[0]];
+  for (const [s, t] of [[-1,-1],[1,-1],[1,1],[-1,1]]) { cp.push((n[0]+u[0]*s+v[0]*t)*0.3, (n[1]+u[1]*s+v[1]*t)*0.3, (n[2]+u[2]*s+v[2]*t)*0.3); cn.push(...n); }
+  const b = f*4; ci.push(b, b+1, b+2, b, b+2, b+3);
+});
+const cPos = buf(cp, Float32Array), cNor = buf(cn, Float32Array), cIdx = buf(ci, Uint16Array, gl.ELEMENT_ARRAY_BUFFER);
+const aPos = gl.getAttribLocation(pr, 'aPos'), aNor = gl.getAttribLocation(pr, 'aNor');
+gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aNor);
+function bind(p, n, i){ gl.bindBuffer(gl.ARRAY_BUFFER, p); gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, n); gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, i); }
+function persp(f, a, n, fa){ const t = 1/Math.tan(f/2); return [t/a,0,0,0, 0,t,0,0, 0,0,(fa+n)/(n-fa),-1, 0,0,2*fa*n/(n-fa),0]; }
+function mul(a, b){ const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r]*b[c*4+k]; o[c*4+r] = s; } return o; }
+function rotY(t){ const c = Math.cos(t), s = Math.sin(t); return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]; }
+function rotX(t){ const c = Math.cos(t), s = Math.sin(t); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; }
+function tr(x, y, z){ return [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]; }
+gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.clearColor(0.55, 0.65, 0.8, 1);
+gl.uniformMatrix4fv(U('uP'), false, persp(1.0, 640/448, 0.3, 60));
+gl.uniform3f(U('uNevoa'), 0.55, 0.65, 0.8);
+let ang = 0, last = performance.now(), fr = 0, fps = 0, acc = 0;
+const hud = document.getElementById('hud'), keys = {};
+addEventListener('keydown', e => keys[e.key] = true); addEventListener('keyup', e => keys[e.key] = false);
+function frame(now){
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; acc += dt; fr++;
+  if (acc >= 1) { fps = fr / acc; fr = 0; acc = 0; hud.textContent = 'terreno 2048 tri + 24 cubos | ' + fps.toFixed(1) + ' fps'; }
+  if (keys.ArrowLeft) ang -= dt * 1.5; else if (keys.ArrowRight) ang += dt * 1.5; else ang += dt * 0.3;
+  const t = now / 1000;
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(U('uV'), false, mul(tr(0, -2.2, -11), mul(rotX(0.45), rotY(ang))));
+  gl.uniform1f(U('uT'), t);
+  for (let i = 0; i < 3; i++) {
+    const a = t * 0.8 + i * 2.094;
+    gl.uniform3f(U('uL[' + i + '].pos'), Math.cos(a) * 6, 2.5, Math.sin(a) * 6);
+    gl.uniform3fv(U('uL[' + i + '].cor'), [[1, .4, .2], [.2, 1, .4], [.3, .5, 1]][i]);
+  }
+  // terreno
+  gl.uniform3f(U('uBase'), 0.6, 0.8, 0.5);
+  gl.uniformMatrix4fv(U('uM'), false, tr(0, 0, 0));
+  bind(tPos, tNor, tIdx); gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+  // cubos
+  gl.uniform1f(U('uT'), 0.0);
+  bind(cPos, cNor, cIdx);
+  for (let i = 0; i < 24; i++) {
+    const a = i * 0.2618 + t * 0.4, r = 4 + (i % 3) * 2;
+    gl.uniform3f(U('uBase'), 0.5 + 0.5 * Math.sin(i), 0.5 + 0.5 * Math.sin(i + 2), 0.5 + 0.5 * Math.sin(i + 4));
+    gl.uniformMatrix4fv(U('uM'), false, mul(tr(Math.cos(a) * r, 1.5 + Math.sin(t * 2 + i) * 0.5, Math.sin(a) * r), mul(rotY(t + i), rotX(t * 1.3))));
+    gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>

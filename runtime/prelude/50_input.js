@@ -295,6 +295,11 @@ function __drawOverlay(now) {
   }
   if (CFG.fps) {
     __drawGlyphs(Math.round(__fps) + ' fps', SW - 70, 20, 14, true, false, 255, 255, 0, 255, I, 0);
+    if (CFG.fps === 'detalhe' || CFG.fps === 2) {
+      var nm = ['entrada', 'jogo', 'dom', 'desenho', 'gpu'];
+      for (var k = 0; k < 5; k++) __drawGlyphs(nm[k] + ' ' + __prof[k].toFixed(1), SW - 120, 40 + k * 16, 13, false, false, 255, 255, 0, 255, I, 0);
+      if (__glOn) __drawGlyphs('webgl ' + __prof[5].toFixed(1), SW - 120, 40 + 5 * 16, 13, false, false, 255, 255, 0, 255, I, 0);
+    }
   }
 }
 var __fps = 60, __lastFrame = 0;

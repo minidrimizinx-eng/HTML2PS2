@@ -19,7 +19,7 @@ import (
 //go:embed runtime.elf
 var runtimeELF []byte
 
-const version = "1.1"
+const version = "1.2"
 
 func pause() {
 	if runtime.GOOS == "windows" && os.Getenv("PROMPT") == "" {

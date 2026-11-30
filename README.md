@@ -34,6 +34,13 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"]
   * `requestAnimationFrame`, `setTimeout` e `setInterval`;
   * `Promise`/`async` e módulos;
   * `localStorage`, salvo no Memory Card em `mc0:/HTML2PS2`.
+* **WebGL 1 e 2 (3D), novo na v1.2:**
+  * Os shaders GLSL são compilados para um bytecode que roda em C nativo, 16 vértices por vez, usando a
+    unidade vetorial **VU0** do PS2. Os triângulos são desenhados pelo GS com Z-buffer, texturas, blend e culling.
+  * Também funcionam `drawArrays`/`drawElements`, instancing, VAOs, framebuffers e texturas de imagem, de canvas ou de pixels.
+  * O WebGL é ligado automaticamente quando o jogo usa `getContext("webgl")`.
+    Para forçar, use `"webgl": true` (ou `false`) no `ps2.json`.
+  * O `getImageData` do canvas 2D devolve os pixels reais.
 * **Controles:**
   * O controle do PS2 vira teclado.
   * O analógico direito controla um cursor de mouse, e X clica.
@@ -58,9 +65,13 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"]
   "fundo": "#000000",
   "tela": "auto",
   "teclado": "auto",
-  "controles": { "cross": "Space", "circle": ["KeyX", "Backspace"], "r1": "mouse" }
+  "controles": { "cross": "Space", "circle": ["KeyX", "Backspace"], "r1": "mouse" },
+  "webgl": "auto"
 }
 ```
+
+`fps`: use `true` para mostrar o FPS, ou `"detalhe"` para ver também quanto tempo cada parte leva
+(entrada, jogo, dom, desenho, gpu e webgl, em ms). Isso ajuda a achar o que deixa o jogo lento.
 
 `tela` aceita `auto`, `original`, `canvas` ou `preencher`.
 
@@ -75,7 +86,14 @@ Use `true` para sempre simular o teclado, ou `false` para nunca simular.
 * As imagens são reduzidas para no máximo 512×512 pixels de área (1024 px por lado).
 * O jogo pode ter até 20 MB no total.
 * Fontes da internet (Google Fonts) são trocadas pela fonte padrão.
-* Não há rede (`fetch` só lê arquivos do próprio jogo), WebGL nem fontes personalizadas.
+* Não há rede (`fetch` só lê arquivos do próprio jogo) nem fontes personalizadas.
+* **Limites do WebGL:**
+  * A cor do fragment shader é calculada por vértice e interpolada (o GS faz Gouraud), não por pixel.
+  * Por isso, efeitos por pixel (normal map, sombras, pós-processamento) ficam simplificados.
+  * Cada triângulo usa uma textura: a primeira que o shader lê.
+  * Não há stencil. Cube maps e texturas 3D ficam brancos.
+  * Shaders com laços de tamanho variável rodam em JS, mais devagar (aparece um aviso no log).
+  * Use poucos milhares de triângulos por quadro.
 
 ## Estrutura
 
@@ -85,5 +103,9 @@ Use `true` para sempre simular o teclado, ou `false` para nunca simular.
   * `prelude/`, a implementação do DOM, do CSS e do Canvas em JS;
   * `be_ps2.c`, com gsKit e libpad.
 * `runtime/be_sim.c` — um simulador para PC usado nos testes (`tools/build_sim.sh`).
-* `exemplos/` — dois jogos de exemplo: `estrelas` (canvas) e `menu-dom` (DOM/CSS).
+* `exemplos/` — jogos de exemplo:
+  * `estrelas` (canvas);
+  * `menu-dom` (DOM/CSS);
+  * `webgl-cubo` (3D com textura feita em canvas);
+  * `webgl-terreno` (2048 triângulos, 3 luzes e névoa).
 * O GitHub Actions recompila tudo a cada push e gera o `.exe` e as ISOs de exemplo.

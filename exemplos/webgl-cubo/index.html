@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Teste WebGL</title>
+<style>
+ html,body{margin:0;background:#000;overflow:hidden}
+ #c{width:100vw;height:100vh;display:block}
+ #hud{position:absolute;left:12px;top:10px;color:#fff;font:bold 18px sans-serif;text-shadow:0 0 4px #000}
+</style></head>
+<body><canvas id="c" width="640" height="448"></canvas><div id="hud">WebGL no PS2</div>
+<script>
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl');
+if (!gl) document.getElementById('hud').textContent = 'sem WebGL';
+const VS = `
+attribute vec3 aPos; attribute vec3 aNor; attribute vec2 aUV; attribute vec3 aCol;
+uniform mat4 uP, uV, uM;
+varying vec2 vUV; varying vec3 vCol; varying float vLight;
+void main(){
+  vec3 n = normalize(mat3(uM) * aNor);
+  vLight = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 0.8, 0.6))), 0.0);
+  vUV = aUV; vCol = aCol;
+  gl_Position = uP * uV * uM * vec4(aPos, 1.0);
+}`;
+const FS = `
+precision mediump float;
+varying vec2 vUV; varying vec3 vCol; varying float vLight;
+uniform sampler2D uTex; uniform bool uUseTex;
+void main(){
+  vec4 c = uUseTex ? texture2D(uTex, vUV) : vec4(1.0);
+  gl_FragColor = vec4(c.rgb * vCol * vLight, c.a);
+}`;
+function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if(!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
+const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
+if(!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+gl.useProgram(pr);
+const loc = n => gl.getAttribLocation(pr, n), U = n => gl.getUniformLocation(pr, n);
+
+// cubo: pos, normal, uv, cor
+const faces = [[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
+let cube = [], idx = [];
+faces.forEach((n, f) => {
+  const u = n[1] ? [1,0,0] : [0,1,0], v = [n[1]*u[2]-n[2]*u[1], n[2]*u[0]-n[0]*u[2], n[0]*u[1]-n[1]*u[0]];
+  const base = cube.length / 11;
+  [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([a,b]) => {
+    cube.push(n[0]+a*u[0]+b*v[0], n[1]+a*u[1]+b*v[1], n[2]+a*u[2]+b*v[2], n[0],n[1],n[2], (a+1)/2*2, (b+1)/2*2, 1,1,1);
+  });
+  idx.push(base, base+1, base+2, base, base+2, base+3);
+});
+// piramide colorida
+let pyr = [], P = [[0,1.2,0],[-1,-1,1],[1,-1,1],[1,-1,-1],[-1,-1,-1]], cols = [[1,.3,.3],[.3,1,.3],[.3,.5,1],[1,1,.3]];
+[[0,1,2],[0,2,3],[0,3,4],[0,4,1]].forEach((t, i) => {
+  const a=P[t[0]], b=P[t[1]], c=P[t[2]];
+  const e1=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], e2=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+  const n=[e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]];
+  [a,b,c].forEach(p => pyr.push(p[0],p[1],p[2], n[0],n[1],n[2], 0,0, ...cols[i]));
+});
+function vbo(d){ const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW); return b; }
+const cubeB = vbo(cube), pyrB = vbo(pyr);
+const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+function bind(b){
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  [['aPos',3,0],['aNor',3,12],['aUV',2,24],['aCol',3,32]].forEach(([n,s,o]) => { const l = loc(n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, s, gl.FLOAT, false, 44, o); });
+}
+// textura xadrez gerada num canvas 2D
+const tc = document.createElement('canvas'); tc.width = tc.height = 64;
+const tx2 = tc.getContext('2d');
+for (let y=0;y<8;y++) for (let x=0;x<8;x++){ tx2.fillStyle = (x+y)&1 ? '#f0a020' : '#603010'; tx2.fillRect(x*8,y*8,8,8); }
+const id = tx2.getImageData(0,0,64,64);
+const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, id);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+gl.uniform1i(U('uTex'), 0);
+// segunda textura: o proprio canvas 2D (texto + circulo)
+const tc2 = document.createElement('canvas'); tc2.width = tc2.height = 128;
+const g2 = tc2.getContext('2d');
+g2.fillStyle = '#2a6'; g2.fillRect(0,0,128,128);
+g2.fillStyle = '#fff'; g2.beginPath(); g2.arc(64,64,40,0,Math.PI*2); g2.fill();
+g2.fillStyle = '#c22'; g2.font = 'bold 30px sans-serif'; g2.textAlign = 'center'; g2.fillText('PS2', 64, 75);
+const tex2 = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex2);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tc2);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+
+function persp(f, a, n, fa){ const t = 1/Math.tan(f/2); return [t/a,0,0,0, 0,t,0,0, 0,0,(fa+n)/(n-fa),-1, 0,0,2*fa*n/(n-fa),0]; }
+function mul(a,b){ const o=new Array(16); for(let c=0;c<4;c++) for(let r=0;r<4;r++){ let s=0; for(let k=0;k<4;k++) s+=a[k*4+r]*b[c*4+k]; o[c*4+r]=s; } return o; }
+function rotY(t){ const c=Math.cos(t), s=Math.sin(t); return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]; }
+function rotX(t){ const c=Math.cos(t), s=Math.sin(t); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; }
+function trans(x,y,z){ return [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]; }
+
+gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+let keys = {}, camZ = -6, t0 = performance.now(), frames = 0, fps = 0, last = t0;
+addEventListener('keydown', e => keys[e.code] = true);
+addEventListener('keyup', e => keys[e.code] = false);
+function frame(now){
+  const t = (now - t0) / 1000;
+  frames++; if (now - last > 1000) { fps = frames; frames = 0; last = now; document.getElementById('hud').textContent = 'WebGL no PS2 - ' + fps + ' fps'; }
+  if (keys.ArrowUp) camZ += 0.05; if (keys.ArrowDown) camZ -= 0.05;
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.1, 0.12, 0.25, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(U('uP'), false, new Float32Array(persp(1.0, cv.width/cv.height, 0.5, 50)));
+  gl.uniformMatrix4fv(U('uV'), false, new Float32Array(trans(0, 0, camZ)));
+  bind(cubeB); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  gl.uniform1i(U('uUseTex'), 1); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniformMatrix4fv(U('uM'), false, new Float32Array(mul(trans(-1.3, 0, 0), mul(rotY(t), rotX(t*0.7)))));
+  gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+  bind(pyrB); gl.uniform1i(U('uUseTex'), 0);
+  gl.uniformMatrix4fv(U('uM'), false, new Float32Array(mul(trans(1.3, 0, -0.5), rotY(-t*1.3))));
+  gl.drawArrays(gl.TRIANGLES, 0, 12);
+  // chao grande que atravessa o plano proximo (testa o recorte)
+  gl.uniformMatrix4fv(U('uM'), false, new Float32Array(mul(trans(0, -1.6, 0), [20,0,0,0, 0,0.02,0,0, 0,0,20,0, 0,0,0,1])));
+  bind(cubeB); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.uniform1i(U('uUseTex'), 1);
+  gl.bindTexture(gl.TEXTURE_2D, tex2);
+  gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>
