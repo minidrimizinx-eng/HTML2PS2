@@ -49,9 +49,27 @@ function __box4(v) {
 var __SIDES = ['top', 'right', 'bottom', 'left'];
 var __BSTYLES = /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/;
 function __isColorTok(t) { return parseColor(t) !== null; }
+var __LATE_SH = /^(margin|padding|inset|border(-top|-right|-bottom|-left|-width|-style|-color|-radius)?|background|font|flex|flex-flow|gap|grid-gap|place-items|place-content|overflow|text-decoration|(margin|padding|inset)-(inline|block)(-start|-end)?|border-(inline|block)(-start|-end)?)$/;
 function expandShorthand(n, v, out, imp) {
   function push(a, b) { out.push([a, b, imp]); }
   var i, p;
+  if (v.indexOf('var(') >= 0 && __LATE_SH.test(n)) { push('_sh:' + n, v); return; }
+  /* propriedades logicas (horizontal, escrita da esquerda p/ direita) */
+  var lg = /^(margin|padding|inset|border)-(inline|block)(-start|-end)?(-width|-style|-color)?$/.exec(n);
+  if (lg) {
+    var sd = lg[2] === 'inline' ? ['left', 'right'] : ['top', 'bottom'];
+    var pp = __splitTop(v), vals = lg[3] ? [v] : [pp[0], pp[1] || pp[0]];
+    var sides = lg[3] === '-start' ? [sd[0]] : lg[3] === '-end' ? [sd[1]] : sd;
+    for (i = 0; i < sides.length; i++) {
+      var val = lg[3] ? v : vals[i];
+      if (lg[1] === 'inset') push(sides[i], val);
+      else if (lg[1] === 'border') { if (lg[4]) push('border-' + sides[i] + lg[4], val); else expandShorthand('border-' + sides[i], v, out, imp); }
+      else push(lg[1] + '-' + sides[i], val);
+    }
+    return;
+  }
+  var lsz = /^(min-|max-)?(inline|block)-size$/.exec(n);
+  if (lsz) { push((lsz[1] || '') + (lsz[2] === 'inline' ? 'width' : 'height'), v); return; }
   switch (n) {
   case 'margin': case 'padding':
     p = __box4(v); for (i = 0; i < 4; i++) push(n + '-' + __SIDES[i], p[i]); return;

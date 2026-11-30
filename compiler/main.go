@@ -19,7 +19,7 @@ import (
 //go:embed runtime.elf
 var runtimeELF []byte
 
-const version = "1.0"
+const version = "1.1"
 
 func pause() {
 	if runtime.GOOS == "windows" && os.Getenv("PROMPT") == "" {
@@ -186,7 +186,7 @@ func main() {
 	})
 	outPath := *out
 	if outPath == "" {
-		clean := strings.TrimSpace(badName.ReplaceAllString(t, ""))
+		clean := strings.TrimSpace(badName.ReplaceAllString(semAcento(t), ""))
 		if clean == "" {
 			clean = "JOGO"
 		}
@@ -209,4 +209,16 @@ func main() {
 	fmt.Println("\n- PCSX2: Sistema > Iniciar ISO (ou arraste a .iso para o PCSX2)")
 	fmt.Println("- PS2 com OPL: copie a .iso para a pasta CD do seu pendrive/HD")
 	pause()
+}
+
+// semAcento troca letras acentuadas pela versao sem acento (Canção -> Cancao)
+func semAcento(s string) string {
+	r := strings.NewReplacer(
+		"á", "a", "à", "a", "â", "a", "ã", "a", "ä", "a", "Á", "A", "À", "A", "Â", "A", "Ã", "A", "Ä", "A",
+		"é", "e", "è", "e", "ê", "e", "ë", "e", "É", "E", "È", "E", "Ê", "E", "Ë", "E",
+		"í", "i", "ì", "i", "î", "i", "ï", "i", "Í", "I", "Ì", "I", "Î", "I", "Ï", "I",
+		"ó", "o", "ò", "o", "ô", "o", "õ", "o", "ö", "o", "Ó", "O", "Ò", "O", "Ô", "O", "Õ", "O", "Ö", "O",
+		"ú", "u", "ù", "u", "û", "u", "ü", "u", "Ú", "U", "Ù", "U", "Û", "U", "Ü", "U",
+		"ç", "c", "Ç", "C", "ñ", "n", "Ñ", "N")
+	return r.Replace(s)
 }

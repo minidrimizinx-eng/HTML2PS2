@@ -36,9 +36,15 @@ function __len(v, fs) {
   if (v === undefined || v === null) return null;
   v = String(v).trim();
   if (v === 'auto' || v === '' || v === 'none' || v === 'initial' || v === 'unset' || v === 'fit-content' || v === 'max-content' || v === 'min-content') return null;
-  var m = /^(-?\d*\.?\d+(?:e-?\d+)?)(px|%|em|rem|vw|vh|vmin|vmax|pt|pc|in|cm|mm|ch|ex|fr)?$/i.exec(v);
+  var m = /^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(px|%|em|rem|[dsl]?vw|[dsl]?vh|[dsl]?vmin|[dsl]?vmax|[dsl]?vi|[dsl]?vb|cqw|cqh|cqi|cqb|cqmin|cqmax|pt|pc|in|cm|mm|q|ch|ex|ic|lh|rlh|cap|fr)?$/i.exec(v);
   if (m) {
     var n = parseFloat(m[1]), u = (m[2] || 'px').toLowerCase();
+    u = u.replace(/^[dsl](v)/, '$1').replace(/^cq/, 'v');
+    if (u === 'vi') u = 'vw'; if (u === 'vb') u = 'vh';
+    if (u === 'q') return { px: n * 0.945, pct: 0 };
+    if (u === 'ic' || u === 'cap') u = 'em';
+    if (u === 'lh') return { px: n * fs * 1.2, pct: 0 };
+    if (u === 'rlh') return { px: n * __rootFs * 1.2, pct: 0 };
     switch (u) {
     case 'px': return { px: n, pct: 0 };
     case '%': return { px: 0, pct: n };
@@ -216,13 +222,14 @@ function __computeStyle(el, pcs, now) {
   var rules = __matchRules(el);
   var spec = {};
   if (pcs) { var ps = pcs._spec; for (var k in INHERITED) if (ps[k] !== undefined) spec[k] = ps[k]; }
-  var imp = [];
+  var imp = [], hasSh = false;
   for (var i = 0; i < rules.length; i++) {
     var d = rules[i].decls;
-    for (var j = 0; j < d.length; j++) { if (d[j][2]) imp.push(d[j]); else spec[d[j][0]] = d[j][1]; }
+    for (var j = 0; j < d.length; j++) { if (d[j][2]) imp.push(d[j]); else { if (d[j][0].charCodeAt(0) === 95) { hasSh = true; delete spec[d[j][0]]; } spec[d[j][0]] = d[j][1]; } }
   }
-  if (el._st) { var map = el._st._map; for (var sk in map) spec[sk] = map[sk]; }
-  for (var q = 0; q < imp.length; q++) spec[imp[q][0]] = imp[q][1];
+  if (el._st) { var map = el._st._map; for (var sk in map) { if (sk.charCodeAt(0) === 95) { hasSh = true; delete spec[sk]; } spec[sk] = map[sk]; } }
+  for (var q = 0; q < imp.length; q++) { if (imp[q][0].charCodeAt(0) === 95) { hasSh = true; delete spec[imp[q][0]]; } spec[imp[q][0]] = imp[q][1]; }
+  if (hasSh) spec = __expandLateShorthands(spec, el);
   /* presentational attrs */
   if (el._tag === 'img' || el._tag === 'canvas' || el._tag === 'video' || el._tag === 'iframe' || el._tag === 'svg') {
     if (spec.width === undefined && el._attrs.width !== undefined) spec.width = /%$/.test(el._attrs.width) ? el._attrs.width : (parseFloat(el._attrs.width) || 0) + 'px';
@@ -241,6 +248,17 @@ function __computeStyle(el, pcs, now) {
   if (spec.animation || spec['animation-name']) __applyAnimations(el, spec, now);
   if (spec.transition || spec['transition-duration']) __applyTransitions(el, spec, now);
   return __finishStyle(el, spec, pcs);
+}
+function __expandLateShorthands(spec, el) {
+  /* "_sh:background" = shorthand com var(): resolve e expande na ordem certa */
+  var out = {};
+  for (var k in spec) {
+    if (k.charCodeAt(0) === 95 && k.indexOf('_sh:') === 0) {
+      var tmp = []; expandShorthand(k.slice(4), __resolveVars(spec[k], el, spec), tmp, false);
+      for (var i = 0; i < tmp.length; i++) { delete out[tmp[i][0]]; out[tmp[i][0]] = tmp[i][1]; }
+    } else { delete out[k]; out[k] = spec[k]; }
+  }
+  return out;
 }
 function __resolveVars(v, el, spec) {
   var guard = 0;
@@ -309,6 +327,7 @@ function __finishStyle(el, spec, pcs) {
   cs.indent = __len(__sp(spec, 'text-indent'), fs);
   /* caixa */
   cs.w = __len(spec.width, fs); cs.h = __len(spec.height, fs);
+  cs.fitW = !cs.w && /^(fit-content|max-content|min-content)/.test(spec.width || '');
   cs.minW = __len(spec['min-width'], fs); cs.maxW = __len(spec['max-width'], fs);
   cs.minH = __len(spec['min-height'], fs); cs.maxH = __len(spec['max-height'], fs);
   if (spec['aspect-ratio'] && spec['aspect-ratio'] !== 'auto') { var ar = spec['aspect-ratio'].split('/'); cs.aspect = parseFloat(ar[0]) / (parseFloat(ar[1]) || 1); }
@@ -415,7 +434,7 @@ function __layoutBox(el, x, y, availW, o) {
     if (cs.h && rep[1]) { var hh = __res(cs.h, o.cbH || 0); if (cs.boxSizing === 'border-box') hh -= padV; cw = rep[0] * hh / rep[1]; }
     else cw = rep[0];
   }
-  else if (o.shrink) cw = null;
+  else if (o.shrink || cs.fitW) cw = null;
   else cw = availW - r.ml - r.mr - padH;
   if (cw !== null) { cw = __clampW(cs, cw + (cs.boxSizing === 'border-box' ? padH : 0), availW, true) - (cs.boxSizing === 'border-box' ? padH : 0); if (cw < 0) cw = 0; }
 

@@ -12,6 +12,7 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -38,8 +39,8 @@ type pakEntry struct {
 
 type Stats struct {
 	Files, Images, Skipped int
-	Warnings              []string
-	Bytes                 int
+	Warnings               []string
+	Bytes                  int
 }
 
 var imageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".bmp": true, ".webp": true}
@@ -213,6 +214,14 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 		}
 		// remove BOM UTF-8
 		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+		// som/video/fontes embutidos em base64 nao funcionam no PS2: remove para economizar RAM
+		if ext := strings.ToLower(filepath.Ext(p)); ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".css" || ext == ".json" {
+			before := len(data)
+			data = embeddedMedia.ReplaceAll(data, []byte("data:$1;base64,"))
+			if saved := before - len(data); saved > 4096 {
+				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %.1f MB de som/fonte embutido removido (o PS2 roda sem som)", rel, float64(saved)/(1<<20)))
+			}
+		}
 		entries = append(entries, &pakEntry{name: rel, kind: 0, data: data})
 		st.Files++
 		log(fmt.Sprintf("  arquivo %-40s %d bytes", rel, len(data)))
@@ -264,3 +273,5 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 	st.Bytes = len(out)
 	return out, st, nil
 }
+
+var embeddedMedia = regexp.MustCompile(`data:((?:audio|video|font)/[A-Za-z0-9.+-]+|application/(?:x-)?font-[A-Za-z0-9.+-]+);base64,[A-Za-z0-9+/=]+`)

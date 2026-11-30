@@ -57,11 +57,16 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"]
   "fps": false,
   "fundo": "#000000",
   "tela": "auto",
+  "teclado": "auto",
   "controles": { "cross": "Space", "circle": ["KeyX", "Backspace"], "r1": "mouse" }
 }
 ```
 
 `tela` aceita `auto`, `original`, `canvas` ou `preencher`.
+
+`teclado`: com `"auto"` (o padrão), se o jogo ler o controle sozinho pela Gamepad API,
+os botões do PS2 deixam de simular o teclado, para nenhum comando sair duplicado.
+Use `true` para sempre simular o teclado, ou `false` para nunca simular.
 
 ## Limites
 
@@ -69,6 +74,7 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"]
 * **Ainda não há som:** arquivos de áudio são ignorados.
 * As imagens são reduzidas para no máximo 512×512 pixels de área (1024 px por lado).
 * O jogo pode ter até 20 MB no total.
+* Fontes da internet (Google Fonts) são trocadas pela fonte padrão.
 * Não há rede (`fetch` só lê arquivos do próprio jogo), WebGL nem fontes personalizadas.
 
 ## Estrutura

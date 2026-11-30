@@ -170,7 +170,15 @@ function __mkGamepad(i) {
     vibrationActuator: { type: 'dual-rumble', playEffect: function () { return Promise.resolve('complete'); }, reset: function () { return Promise.resolve('complete'); } },
     hapticActuators: [] };
 }
-function __gpList() { return [__gp[0], __gp[1], null, null]; }
+var __gpPolledAt = -1e9, __gpPollCount = 0;
+function __gpList() { __gpPolledAt = G.performance.now(); __gpPollCount++; return [__gp[0], __gp[1], null, null]; }
+/* o jogo le o controle sozinho? entao os botoes nao viram teclado (evita comando duplicado) */
+function __gameUsesGamepad(now) {
+  var m = CFG.teclado;
+  if (m === true || m === 'sim') return false;
+  if (m === false || m === 'nao' || m === 'não') return true;
+  return __gpPollCount > 30 && G.performance.now() - __gpPolledAt < 1000;
+}
 function __gpAnnounce(fn) {
   if (!__gpAnnounced) return;
   for (var i = 0; i < 2; i++) if (__gp[i]) { (function (g) { setTimeout(function () { try { var e = new GamepadEvent('gamepadconnected', { gamepad: g }); e.gamepad = g; fn.call(G, e); } catch (er) { __reportError(er); } }, 0); })(__gp[i]); }
@@ -214,6 +222,9 @@ function __pollInput(now) {
     __moveCursor(ax ? sp(ax) : 0, ay ? sp(ay) : 0);
   } else if (now - __cursor.last > 4000) __cursor.shown = false;
   /* botoes -> teclas/mouse */
+  var gpMode = __gameUsesGamepad(now);
+  if (gpMode && !__gpModeWas) { for (var hk in __keyDown) __release(hk); }
+  __gpModeWas = gpMode;
   var changed = mainBtn ^ __prevBtn;
   var mouseMode = __cursor.shown || !__anyKeyListeners;
   for (var name in PADB) {
@@ -231,6 +242,7 @@ function __pollInput(now) {
         }
         /* Espaco nao e enviado junto com o clique quando o cursor esta ativo */
         if (down && __mouseHeld[name] && acts.indexOf('mouse') >= 0 && __anyKeyListeners) continue;
+        if (gpMode) { if (!down && __keyDown[a]) __release(a); continue; }
         if (down) __press(a, now); else __release(a);
       }
     }
@@ -242,7 +254,7 @@ function __pollInput(now) {
     if (now >= kd.next) { kd.next = now + 33; __keyEvent('keydown', code, true); }
   }
 }
-var __mouseHeld = {};
+var __mouseHeld = {}, __gpModeWas = false;
 var __touchCache = { gen: -1, v: false };
 function __touchOnElements() {
   if (__touchCache.gen === __matchGen) return __touchCache.v;
