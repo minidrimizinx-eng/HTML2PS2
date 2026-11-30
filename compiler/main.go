@@ -2,12 +2,13 @@
 package main
 
 import (
-	"bufio"
 	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"hash/crc32"
+	"html"
+	mrand "math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,12 +20,12 @@ import (
 //go:embed runtime.elf
 var runtimeELF []byte
 
-const version = "1.2.1"
+const version = "1.3"
 
 func pause() {
 	if runtime.GOOS == "windows" && os.Getenv("PROMPT") == "" {
 		fmt.Print("\nAperte Enter para fechar...")
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		stdin.ReadString('\n')
 	}
 }
 
@@ -36,26 +37,36 @@ func fail(msg string, a ...any) {
 
 var badName = regexp.MustCompile(`[^A-Za-z0-9 _\-]+`)
 
+type cliFlags struct {
+	out, title, pakOnly, folderOut string
+	quiet, menu, direct, noColor   bool
+}
+
 func main() {
-	out := flag.String("o", "", "arquivo .iso de saida (padrao: ao lado da pasta do jogo)")
-	title := flag.String("titulo", "", "nome do jogo (padrao: <title> do HTML ou nome da pasta)")
-	pakOnly := flag.String("pak", "", "gera so o GAME.PAK neste caminho (para testes)")
-	folderOut := flag.String("pasta", "", "tambem gera uma pasta com HTML2PS2.ELF + GAME.PAK (para rodar pelo USB/uLaunchELF)")
-	quiet := flag.Bool("q", false, "menos mensagens")
+	var f cliFlags
+	flag.StringVar(&f.out, "o", "", "arquivo .iso de saida (padrao: ao lado da pasta do jogo)")
+	flag.StringVar(&f.title, "titulo", "", "nome do jogo (padrao: <title> do HTML ou nome da pasta)")
+	flag.StringVar(&f.pakOnly, "pak", "", "gera so o GAME.PAK neste caminho (para testes)")
+	flag.StringVar(&f.folderOut, "pasta", "", "tambem gera uma pasta com HTML2PS2.ELF + GAME.PAK (para rodar pelo USB/uLaunchELF)")
+	flag.BoolVar(&f.quiet, "q", false, "menos mensagens")
+	flag.BoolVar(&f.menu, "menu", false, "abre o menu interativo mesmo com argumentos")
+	flag.BoolVar(&f.direct, "direto", false, "converte direto, sem menu")
+	flag.BoolVar(&f.noColor, "sem-cor", false, "desliga as cores")
 	flag.Usage = func() {
 		fmt.Println("uso: html2ps2 <pasta-do-jogo | index.html> [-o jogo.iso] [-titulo \"Meu Jogo\"]")
-		fmt.Println("Voce tambem pode arrastar a pasta do jogo para cima do html2ps2.exe.")
+		fmt.Println("Sem argumentos (ou dando dois cliques / arrastando a pasta no html2ps2.exe) abre o menu.")
 		flag.PrintDefaults()
 	}
 	// permite flags depois do caminho
 	args := os.Args[1:]
 	var pos []string
 	var fl []string
+	boolFlag := map[string]bool{"-q": true, "-menu": true, "-direto": true, "-sem-cor": true, "--q": true, "--menu": true, "--direto": true, "--sem-cor": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			fl = append(fl, a)
-			if !strings.Contains(a, "=") && a != "-q" && i+1 < len(args) {
+			if !strings.Contains(a, "=") && !boolFlag[a] && i+1 < len(args) {
 				fl = append(fl, args[i+1])
 				i++
 			}
@@ -65,84 +76,72 @@ func main() {
 	}
 	flag.CommandLine.Parse(fl)
 
-	fmt.Printf("HTML2PS2 %s - transforma jogos HTML/CSS/JS em .iso de PlayStation 2\n\n", version)
+	initColors(!f.noColor && os.Getenv("NO_COLOR") == "")
 	in := ""
 	if len(pos) > 0 {
-		in = pos[0]
-	} else {
-		fmt.Print("Arraste a PASTA do jogo (com o index.html) para esta janela e aperte Enter:\n> ")
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		in = strings.TrimSpace(line)
+		in = strings.Trim(pos[0], "\"' ")
 	}
-	in = strings.Trim(in, "\"' ")
+	// menu: sem argumentos, arrastando a pasta no .exe (Explorer) ou com -menu
+	if !f.direct && f.pakOnly == "" && f.out == "" && (f.menu || in == "" || launchedByExplorer()) {
+		interactive(in, &f)
+		return
+	}
+	runDirect(in, &f)
+}
+
+// runDirect: modo linha de comando (o mesmo de antes)
+func runDirect(in string, f *cliFlags) {
+	fmt.Printf("HTML2PS2 %s - transforma jogos HTML/CSS/JS em .iso de PlayStation 2\n\n", version)
 	if in == "" {
 		flag.Usage()
 		pause()
 		os.Exit(2)
 	}
-	st, err := os.Stat(in)
+	j, err := loadGame(in, f.title)
 	if err != nil {
-		fail("nao encontrei %q", in)
+		fail("%v", err)
 	}
-	root := in
-	htmlRel := ""
-	if !st.IsDir() {
-		root = filepath.Dir(in)
-		htmlRel = filepath.Base(in)
-	}
-	root, _ = filepath.Abs(root)
-
-	// configuracao opcional
-	cfg := map[string]any{}
-	if b, err := os.ReadFile(filepath.Join(root, "ps2.json")); err == nil {
-		if err := json.Unmarshal(b, &cfg); err != nil {
-			fail("ps2.json invalido: %v", err)
-		}
+	if j.hasCfg {
 		fmt.Println("Usando configuracoes de ps2.json")
 	}
-	if htmlRel == "" {
-		if h, ok := cfg["html"].(string); ok && h != "" {
-			htmlRel = h
-		} else if _, err := os.Stat(filepath.Join(root, "index.html")); err == nil {
-			htmlRel = "index.html"
-		} else {
-			m, _ := filepath.Glob(filepath.Join(root, "*.htm*"))
-			if len(m) == 0 {
-				fail("a pasta %s nao tem index.html (nem outro arquivo .html)", root)
-			}
-			htmlRel = filepath.Base(m[0])
-		}
-	}
-	htmlBytes, err := os.ReadFile(filepath.Join(root, htmlRel))
-	if err != nil {
-		fail("nao consegui ler %s", htmlRel)
-	}
-	t := *title
-	if t == "" {
-		if v, ok := cfg["titulo"].(string); ok {
-			t = v
-		}
-	}
-	if t == "" {
-		if m := regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`).FindSubmatch(htmlBytes); m != nil {
-			t = strings.TrimSpace(string(m[1]))
-		}
-	}
-	if t == "" {
-		t = filepath.Base(root)
-	}
-	fmt.Printf("Jogo:  %s\nPasta: %s\nHTML:  %s\n\n", t, root, htmlRel)
-
-	logf := func(s string) {
-		if !*quiet {
+	fmt.Printf("Jogo:  %s\nPasta: %s\nHTML:  %s\n\n", j.title, j.root, j.htmlRel)
+	j.log = func(s string) {
+		if !f.quiet {
 			fmt.Println(s)
 		}
 	}
 	fmt.Println("Empacotando arquivos...")
-	pak, stats, err := BuildPak(root, filepath.ToSlash(htmlRel), cfg, t, logf)
+	if f.pakOnly != "" {
+		pak, stats, err := BuildPak(j.root, filepath.ToSlash(j.htmlRel), j.cfg, j.title, j.log)
+		if err != nil {
+			fail("%v", err)
+		}
+		printStats(stats)
+		if err := checkSize(stats); err != nil {
+			fail("%v", err)
+		}
+		if err := os.WriteFile(f.pakOnly, pak, 0644); err != nil {
+			fail("%v", err)
+		}
+		fmt.Println("GAME.PAK salvo em", f.pakOnly)
+		return
+	}
+	j.outPath = f.out
+	j.usbDir = f.folderOut
+	res, err := convert(j, nil)
 	if err != nil {
 		fail("%v", err)
 	}
+	if res.usb != "" {
+		fmt.Println("Pasta para USB gerada em", res.usb)
+	}
+	fmt.Printf("\nPRONTO! (%s)\nISO gerada: %s (%.1f MB)\n", time.Now().Format("15:04:05"), res.iso, float64(res.size)/1048576)
+	fmt.Println("\n- PCSX2: Sistema > Iniciar ISO (ou arraste a .iso para o PCSX2)")
+	fmt.Println("- PS2 com OPL: copie a .iso para a pasta CD do seu pendrive/HD")
+	pause()
+}
+
+func printStats(stats *Stats) {
 	fmt.Printf("\n%d arquivos, %d imagens, %d ignorados - pacote de %.1f MB\n", stats.Files, stats.Images, stats.Skipped, float64(stats.Bytes)/1048576)
 	if len(stats.Warnings) > 0 {
 		fmt.Println("\nAvisos:")
@@ -150,17 +149,178 @@ func main() {
 			fmt.Println("  - " + w)
 		}
 	}
-	if stats.Bytes > 20<<20 {
-		fail("o jogo ficou com %.1f MB; o PS2 so tem 32 MB de RAM. Diminua as imagens (limite ~20 MB).", float64(stats.Bytes)/1048576)
-	} else if stats.Bytes > 12<<20 {
+	if stats.Bytes > 12<<20 && stats.Bytes <= 20<<20 {
 		fmt.Println("  - ATENCAO: pacote grande; pode faltar memoria no PS2. Tente imagens menores.")
 	}
-	if *pakOnly != "" {
-		if err := os.WriteFile(*pakOnly, pak, 0644); err != nil {
-			fail("%v", err)
+}
+
+func checkSize(stats *Stats) error {
+	if stats.Bytes > 20<<20 {
+		return fmt.Errorf("o jogo ficou com %.1f MB; o PS2 so tem 32 MB de RAM. Diminua as imagens (limite ~20 MB).", float64(stats.Bytes)/1048576)
+	}
+	return nil
+}
+
+// job: um jogo carregado e as escolhas para gerar a ISO
+type job struct {
+	root, htmlRel string
+	cfg           map[string]any
+	hasCfg        bool
+	title         string
+
+	outPath  string // caminho completo (linha de comando -o)
+	outDir   string // pasta onde salvar (menu)
+	nameMode int    // 0 automatico, 1 codigo aleatorio, 2 com data e hora, 3 personalizado
+	custName string
+	custID   string
+	usbDir   string // "" = nao gera; "auto" = ao lado da ISO
+
+	log     func(string)
+	printSt func(*Stats)
+}
+
+type result struct {
+	iso   string
+	size  int
+	id    string
+	usb   string
+	stats *Stats
+	dur   time.Duration
+}
+
+var idRe = regexp.MustCompile(`^[A-Z]{4}_\d{3}\.\d{2}$`)
+
+// loadGame acha o HTML, le o ps2.json e descobre o titulo
+func loadGame(in, titleFlag string) (*job, error) {
+	st, err := os.Stat(in)
+	if err != nil {
+		return nil, fmt.Errorf("nao encontrei %q", in)
+	}
+	root := in
+	htmlRel := ""
+	if !st.IsDir() {
+		if e := strings.ToLower(filepath.Ext(in)); e != ".html" && e != ".htm" {
+			return nil, fmt.Errorf("%s nao e uma pasta nem um arquivo .html", filepath.Base(in))
 		}
-		fmt.Println("GAME.PAK salvo em", *pakOnly)
-		return
+		root = filepath.Dir(in)
+		htmlRel = filepath.Base(in)
+	}
+	root, _ = filepath.Abs(root)
+	j := &job{root: root, cfg: map[string]any{}}
+	if b, err := os.ReadFile(filepath.Join(root, "ps2.json")); err == nil {
+		if err := json.Unmarshal(b, &j.cfg); err != nil {
+			return nil, fmt.Errorf("ps2.json invalido: %v", err)
+		}
+		j.hasCfg = true
+	}
+	if htmlRel == "" {
+		if h, ok := j.cfg["html"].(string); ok && h != "" {
+			htmlRel = h
+		} else if _, err := os.Stat(filepath.Join(root, "index.html")); err == nil {
+			htmlRel = "index.html"
+		} else {
+			m, _ := filepath.Glob(filepath.Join(root, "*.htm*"))
+			if len(m) == 0 {
+				return nil, fmt.Errorf("a pasta %s nao tem index.html (nem outro arquivo .html)", root)
+			}
+			htmlRel = filepath.Base(m[0])
+		}
+	}
+	j.htmlRel = htmlRel
+	htmlBytes, err := os.ReadFile(filepath.Join(root, htmlRel))
+	if err != nil {
+		return nil, fmt.Errorf("nao consegui ler %s", htmlRel)
+	}
+	t := titleFlag
+	if t == "" {
+		if v, ok := j.cfg["titulo"].(string); ok {
+			t = v
+		}
+	}
+	if t == "" {
+		if m := regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`).FindSubmatch(htmlBytes); m != nil {
+			t = strings.TrimSpace(html.UnescapeString(string(m[1])))
+		}
+	}
+	if t == "" {
+		t = filepath.Base(root)
+	}
+	j.title = t
+	return j, nil
+}
+
+// autoID: codigo estilo SLUS_9xx.xx (unico por titulo, para o OPL)
+func autoID(j *job) string {
+	if v, ok := j.cfg["id"].(string); ok && idRe.MatchString(v) {
+		return v
+	}
+	h := crc32.ChecksumIEEE([]byte(j.title)) % 10000
+	return fmt.Sprintf("SLUS_9%02d.%02d", h/100, h%100)
+}
+
+func randomID() string {
+	h := mrand.Intn(10000)
+	return fmt.Sprintf("SLUS_9%02d.%02d", h/100, h%100)
+}
+
+func cleanName(s string) string {
+	c := strings.TrimSpace(badName.ReplaceAllString(semAcento(s), ""))
+	if c == "" {
+		c = "JOGO"
+	}
+	if len(c) > 32 {
+		c = strings.TrimSpace(c[:32])
+	}
+	return c
+}
+
+// isoName decide o codigo e o nome do arquivo conforme o modo escolhido
+func isoName(j *job) (id, name string) {
+	id = autoID(j)
+	clean := cleanName(j.title)
+	switch j.nameMode {
+	case 1:
+		id = randomID()
+	case 2:
+		clean += " " + time.Now().Format("2006-01-02 15h04")
+	case 3:
+		if idRe.MatchString(j.custID) {
+			id = j.custID
+		}
+		if c := strings.TrimSpace(j.custName); c != "" {
+			n := strings.TrimSuffix(strings.TrimSuffix(c, ".iso"), ".ISO")
+			n = strings.Map(func(r rune) rune {
+				if strings.ContainsRune(`<>:"/\|?*`, r) || r < 32 {
+					return -1
+				}
+				return r
+			}, n)
+			if n = strings.TrimSpace(n); n != "" {
+				return id, n + ".iso"
+			}
+		}
+	}
+	return id, id + "." + clean + ".iso"
+}
+
+// convert empacota o jogo e grava a ISO. ask (opcional) decide o que fazer se o arquivo ja existir:
+// devolve o caminho final ou "" para cancelar.
+func convert(j *job, ask func(path string) string) (*result, error) {
+	t0 := time.Now()
+	if j.log == nil {
+		j.log = func(string) {}
+	}
+	pak, stats, err := BuildPak(j.root, filepath.ToSlash(j.htmlRel), j.cfg, j.title, j.log)
+	if err != nil {
+		return nil, err
+	}
+	if j.printSt != nil {
+		j.printSt(stats)
+	} else {
+		printStats(stats)
+	}
+	if err := checkSize(stats); err != nil {
+		return nil, err
 	}
 	if alt := os.Getenv("H2P_RUNTIME"); alt != "" { // testes: usa outro runtime.elf
 		if b, err := os.ReadFile(alt); err == nil {
@@ -168,19 +328,11 @@ func main() {
 		}
 	}
 	if len(runtimeELF) < 1024 {
-		fail("este html2ps2 foi compilado sem o runtime do PS2 (runtime.elf)")
+		return nil, fmt.Errorf("este html2ps2 foi compilado sem o runtime do PS2 (runtime.elf)")
 	}
-
-	// ID estilo SLUS_9xx.xx (unico por titulo, para o OPL)
-	id := ""
-	if v, ok := cfg["id"].(string); ok && regexp.MustCompile(`^[A-Z]{4}_\d{3}\.\d{2}$`).MatchString(v) {
-		id = v
-	} else {
-		h := crc32.ChecksumIEEE([]byte(t)) % 10000
-		id = fmt.Sprintf("SLUS_9%02d.%02d", h/100, h%100)
-	}
+	id, name := isoName(j)
 	vmode := "NTSC"
-	if v, ok := cfg["video"].(string); ok && strings.EqualFold(v, "PAL") {
+	if v, ok := j.cfg["video"].(string); ok && strings.EqualFold(v, "PAL") {
 		vmode = "PAL"
 	}
 	cnf := fmt.Sprintf("BOOT2 = cdrom0:\\%s;1\r\nVER = 1.00\r\nVMODE = %s\r\n", id, vmode)
@@ -189,31 +341,56 @@ func main() {
 		{id, runtimeELF},
 		{"GAME.PAK", pak},
 	})
-	outPath := *out
+	outPath := j.outPath
 	if outPath == "" {
-		clean := strings.TrimSpace(badName.ReplaceAllString(semAcento(t), ""))
-		if clean == "" {
-			clean = "JOGO"
+		dir := j.outDir
+		if dir == "" {
+			dir = filepath.Dir(j.root)
 		}
-		if len(clean) > 32 {
-			clean = clean[:32]
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("nao consegui criar a pasta %s: %v", dir, err)
 		}
-		outPath = filepath.Join(filepath.Dir(root), id+"."+clean+".iso")
+		outPath = filepath.Join(dir, name)
+	}
+	if ask != nil {
+		if _, err := os.Stat(outPath); err == nil {
+			outPath = ask(outPath)
+			if outPath == "" {
+				return nil, errCanceled
+			}
+		}
 	}
 	if err := os.WriteFile(outPath, iso, 0644); err != nil {
-		fail("nao consegui salvar a ISO: %v", err)
-	}
-	if *folderOut != "" {
-		os.MkdirAll(*folderOut, 0755)
-		os.WriteFile(filepath.Join(*folderOut, "HTML2PS2.ELF"), runtimeELF, 0644)
-		os.WriteFile(filepath.Join(*folderOut, "GAME.PAK"), pak, 0644)
-		fmt.Println("Pasta para USB gerada em", *folderOut)
+		return nil, fmt.Errorf("nao consegui salvar a ISO: %v", err)
 	}
 	abs, _ := filepath.Abs(outPath)
-	fmt.Printf("\nPRONTO! (%s)\nISO gerada: %s (%.1f MB)\n", time.Now().Format("15:04:05"), abs, float64(len(iso))/1048576)
-	fmt.Println("\n- PCSX2: Sistema > Iniciar ISO (ou arraste a .iso para o PCSX2)")
-	fmt.Println("- PS2 com OPL: copie a .iso para a pasta CD do seu pendrive/HD")
-	pause()
+	res := &result{iso: abs, size: len(iso), id: id, stats: stats}
+	if j.usbDir != "" {
+		u := j.usbDir
+		if u == "auto" {
+			u = strings.TrimSuffix(abs, filepath.Ext(abs)) + " (USB)"
+		}
+		os.MkdirAll(u, 0755)
+		os.WriteFile(filepath.Join(u, "HTML2PS2.ELF"), runtimeELF, 0644)
+		os.WriteFile(filepath.Join(u, "GAME.PAK"), pak, 0644)
+		res.usb = u
+	}
+	res.dur = time.Since(t0)
+	return res, nil
+}
+
+var errCanceled = fmt.Errorf("cancelado")
+
+// nextFree: "jogo.iso" -> "jogo (2).iso", "jogo (3).iso"...
+func nextFree(p string) string {
+	ext := filepath.Ext(p)
+	base := strings.TrimSuffix(p, ext)
+	for i := 2; ; i++ {
+		c := fmt.Sprintf("%s (%d)%s", base, i, ext)
+		if _, err := os.Stat(c); err != nil {
+			return c
+		}
+	}
 }
 
 // semAcento troca letras acentuadas pela versao sem acento (Canção -> Cancao)

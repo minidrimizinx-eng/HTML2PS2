@@ -7,13 +7,36 @@ que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
 
 1. Baixe o `html2ps2.exe` em **Releases**.
 2. Coloque o seu jogo numa pasta, com um `index.html` e os arquivos `.css`, `.js` e imagens dele.
-3. **Arraste a pasta** (ou o `index.html`) para cima do `html2ps2.exe`.
-4. A ISO aparece ao lado da pasta, com um nome como `SLUS_912.34.MeuJogo.iso`.
+3. **Dê dois cliques** no `html2ps2.exe` (ou **arraste a pasta** do jogo para cima dele).
+4. Abre um **menu colorido**:
+   * escolha o jogo arrastando a pasta para a janela, apertando Enter para procurar, ou pela lista de **recentes**;
+   * mude as opções que quiser e aperte **Enter** para converter;
+   * no fim, escolha **converter outro jogo**, **converter o mesmo de novo**, **abrir a pasta da ISO** ou **sair**.
 
-Também funciona pela linha de comando:
+### Opções do menu
+
+| Opção | Escolhas |
+|---|---|
+| **Salvar em** | ao lado da pasta do jogo, Área de Trabalho, pasta `ISOs PS2` junto do programa, uma pasta que você escolhe, ou dentro da pasta do jogo |
+| **Nome da ISO** | automático (`SLUS_9xx.xx.Nome.iso`), **código aleatório**, com data e hora (para guardar versões) ou personalizado (você digita o nome e o código) |
+| **Pasta para USB** | também gera `HTML2PS2.ELF` + `GAME.PAK` para rodar pelo uLaunchELF |
+| **Título** | o nome do jogo |
+| **Cor de fundo** | 8 cores prontas ou qualquer `#RRGGBB` |
+| **Mostrar FPS** | não, sim ou detalhe |
+| **Ajuste da tela** | automático, original, canvas ou preencher |
+| **WebGL / 3D** | automático, sim ou não |
+| **Cores do programa** | Azul PS2, Verde, Roxo, Laranja, Rosa, Arco-íris ou Clássico (sem cores) |
+| **Abrir a pasta no fim** | abre o Explorer com a ISO selecionada |
+| **Gravar no ps2.json** | guarda as opções do jogo na pasta dele |
+
+Se já existir uma ISO com o mesmo nome, o programa pergunta se quer substituir ou salvar como `Nome (2).iso`.
+As escolhas do programa (onde salvar, nome, cores, recentes) ficam guardadas em
+`%APPDATA%\HTML2PS2\preferencias.json`.
+
+Também funciona pela linha de comando (sem menu):
 
 ```
-html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"]
+html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-pasta pasta_usb] [-sem-cor] [-menu] [-direto]
 ```
 
 * **PCSX2:** Sistema > Iniciar ISO.
@@ -90,6 +113,12 @@ O PS2 nunca mais fica com a tela preta sem explicação:
 * **Jogo parado** (laço infinito, 20 s sem desenhar): tela avisando em que etapa parou.
 
 Tire uma foto dessa tela para reportar o problema.
+
+## Novidades da v1.3
+
+* **Menu interativo colorido**: escolher o jogo (com recentes), onde salvar, nome da ISO (automático, aleatório, com data ou personalizado), cor de fundo, FPS, tela, WebGL, pasta USB e o tema de cores do programa.
+* Depois de converter, o programa **não fecha**: dá para converter outro jogo, o mesmo de novo, abrir a pasta da ISO ou sair.
+* **Saves separados por jogo** no Memory Card (`mc0:/HTML2PS2/LS_xxxxxxxx.JSN`). Antes, todos os jogos usavam o mesmo arquivo e um apagava o save do outro. Saves antigos são aproveitados na primeira vez.
 
 ## Novidades da v1.2.1
 

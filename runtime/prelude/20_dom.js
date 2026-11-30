@@ -725,10 +725,12 @@ G.crypto = { getRandomValues: function (a) { for (var i = 0; i < a.length; i++) 
 
 /* localStorage -> cartao de memoria (gravacao adiada) */
 var __lsData = {};
-try { var __lsRaw = N.load('ls'); if (__lsRaw) __lsData = JSON.parse(__lsRaw); } catch (e) { __lsData = {}; }
+/* cada jogo tem o seu arquivo no cartao (mc0:/HTML2PS2/LS_<hash do titulo>.JSN); antes da v1.3 todos usavam 'ls' */
+var __lsKey = (function () { var t = String((MANIFEST && MANIFEST.title) || ''); if (!t) return 'ls'; var h = 0x811c9dc5; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return 'LS_' + ('0000000' + h.toString(16).toUpperCase()).slice(-8); })();
+try { var __lsRaw = N.load(__lsKey); if (!__lsRaw && __lsKey !== 'ls') __lsRaw = N.load('ls'); if (__lsRaw) __lsData = JSON.parse(__lsRaw); } catch (e) { __lsData = {}; }
 var __lsDirtyAt = 0;
-function __lsTouch() { __lsDirtyAt = N.now(); }
-function __lsFlush(now) { if (__lsDirtyAt && now - __lsDirtyAt > 1500) { __lsDirtyAt = 0; N.save('ls', JSON.stringify(__lsData)); } }
+function __lsTouch() { __lsDirtyAt = N.now() || 1; }
+function __lsFlush(now) { if (__lsDirtyAt && now - __lsDirtyAt > 1500) { __lsDirtyAt = 0; N.save(__lsKey, JSON.stringify(__lsData)); } }
 function __mkStorage(data, persist) {
   var api = {
     getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
