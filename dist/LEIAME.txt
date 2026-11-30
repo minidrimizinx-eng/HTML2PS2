@@ -1,0 +1,35 @@
+PS2 RPG - Primeira pessoa estilo DOOM (homebrew para PlayStation 2)
+==================================================================
+
+ARQUIVOS
+  PS2RPG.iso  -> o jogo (use este no PCSX2 e no OPL)
+  PS2RPG.ELF  -> executavel solto (para uLaunchELF / wLaunchELF / PS2Link)
+
+PCSX2
+  Sistema > Iniciar ISO (Boot ISO) > escolha PS2RPG.iso
+  (ou arraste o .iso para a lista de jogos)
+
+OPL NO SEU PS2 (USB / HD / SMB)
+  Copie PS2RPG.iso para a pasta  CD\  do pendrive/HD
+  (o jogo e pequeno, por isso vai na pasta CD e nao DVD).
+  OPL antigo (0.9.x) exige o nome:  SLUS_999.99.PS2RPG.iso
+  OPL novo (1.x)  aceita qualquer nome.
+  Modo sugerido no OPL: modos de compatibilidade todos desligados.
+
+CONTROLES (DualShock 2)
+  Analogico esquerdo / D-pad cima-baixo  : andar
+  Analogico esquerdo (lados) / L1 R1      : andar de lado
+  Analogico direito / D-pad esq-dir       : girar e olhar cima/baixo
+  X ou R2                                 : soco direito
+  QUADRADO ou L2                          : soco esquerdo
+  TRIANGULO (segurar)                     : correr
+  CIRCULO                                 : centralizar o olhar
+
+O QUE TEM NESTA VERSAO
+  - Maos em 1a pessoa (sprites 2D pixel-art), soco esquerdo e direito
+  - Balanco das maos e da camera ao andar/correr
+  - Mundo plano infinito com chao de grama texturizado (perspectiva correta)
+  - Ceu azul com nuvens e montanhas ao longe, girando com a camera
+  - Pedras (sprites billboard estilo DOOM) geradas por regiao: o mundo nao acaba
+  - Colisao com as pedras; soco na pedra = pedra treme, solta poeira e a tela balanca
+  - Todas as texturas geradas pelo proprio jogo

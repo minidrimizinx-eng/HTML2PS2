@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>PS2 RPG - Protótipo em Primeira Pessoa (estilo DOOM)</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:monospace;color:#cfe3ff}
+  #gl{display:block;width:100vw;height:100vh;cursor:crosshair}
+  #hud{position:fixed;left:12px;top:10px;font-size:13px;line-height:1.5;text-shadow:0 1px 2px #000;pointer-events:none}
+  #hud b{color:#ffe08a}
+  #cross{position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;pointer-events:none;
+         border:2px solid rgba(255,255,255,.7);border-radius:50%;box-shadow:0 0 4px #000}
+  #cross:before,#cross:after{content:"";position:absolute;background:rgba(255,255,255,.85)}
+  #cross:before{left:8px;top:-5px;width:2px;height:28px}
+  #cross:after{top:8px;left:-5px;height:2px;width:28px}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+           background:radial-gradient(circle at 50% 40%,rgba(20,40,80,.85),rgba(0,0,0,.95));z-index:10}
+  #overlay .box{text-align:center;max-width:560px;padding:24px 28px;background:rgba(8,14,28,.9);
+                border:1px solid #2a4f8f;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,.6)}
+  #overlay h1{margin:0 0 6px;font-size:22px;color:#ffe08a}
+  #overlay p{font-size:13px;line-height:1.6;color:#bcd2f2;margin:8px 0}
+  #overlay kbd{background:#1b2c4d;border:1px solid #34508a;border-radius:4px;padding:1px 6px;color:#fff}
+  #play{margin-top:14px;font:bold 15px monospace;color:#06121f;background:#7fd0ff;border:0;
+        padding:10px 22px;border-radius:6px;cursor:pointer}
+  #play:hover{background:#a9e2ff}
+  #note{position:fixed;right:12px;bottom:10px;font-size:11px;color:#7f9bc4;pointer-events:none;text-align:right}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="cross"></div>
+<div id="hud">
+  <div><b>WASD</b> mover &nbsp; <b>Mouse</b> olhar &nbsp; <b>Clique / Espaço</b> socar</div>
+  <div><b>Shift</b> correr &nbsp; <b>ESC</b> liberar mouse</div>
+  <div id="stat"></div>
+</div>
+<div id="note">Protótipo WebGL — valida a gameplay antes do build PS2 (ps2sdk)</div>
+<div id="overlay">
+  <div class="box">
+    <h1>PS2 RPG — Mão em 1ª Pessoa</h1>
+    <p>Versão de teste (navegador) do jogo que vamos empacotar como <b>.iso</b> para PCSX2 / OPL no PS2.</p>
+    <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> andar &nbsp; • &nbsp; <b>Mouse</b> girar câmera<br>
+       <b>Clique</b> ou <kbd>Espaço</kbd> para <b>socar</b> (as pedras voam!)<br>
+       <kbd>Shift</kbd> correr &nbsp; <kbd>ESC</kbd> solta o mouse</p>
+    <button id="play">▶ Entrar no mundo</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+//==================================================================
+//  PS2 RPG - protótipo WebGL (estilo DOOM: mundo 3D + sprites 2D)
+//  Tudo procedural: nenhuma imagem externa, roda offline.
+//==================================================================
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl', {antialias:true, alpha:false});
+if(!gl){ alert('WebGL não disponível neste navegador.'); }
+
+const W = ()=>canvas.width, H = ()=>canvas.height;
+function resize(){
+  const dpr = Math.min(window.devicePixelRatio||1, 2);
+  canvas.width  = Math.floor(innerWidth*dpr);
+  canvas.height = Math.floor(innerHeight*dpr);
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+window.addEventListener('resize', resize); resize();
+
+//------------------------------------------------------------------
+//  Utilidades de matriz 4x4 (coluna-maior, estilo OpenGL)
+//------------------------------------------------------------------
+const M4 = {
+  identity(){ return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; },
+  mul(a,b){
+    const o=new Array(16);
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++){
+      o[c*4+r]=a[0*4+r]*b[c*4+0]+a[1*4+r]*b[c*4+1]+a[2*4+r]*b[c*4+2]+a[3*4+r]*b[c*4+3];
+    }
+    return o;
+  },
+  perspective(fovy, aspect, near, far){
+    const f=1/Math.tan(fovy/2), nf=1/(near-far);
+    return [ f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0 ];
+  },
+  lookAt(eye, center, up){
+    let zx=eye[0]-center[0], zy=eye[1]-center[1], zz=eye[2]-center[2];
+    let zl=Math.hypot(zx,zy,zz); zx/=zl; zy/=zl; zz/=zl;
+    let xx=up[1]*zz-up[2]*zy, xy=up[2]*zx-up[0]*zz, xz=up[0]*zy-up[1]*zx;
+    let xl=Math.hypot(xx,xy,xz)||1; xx/=xl; xy/=xl; xz/=xl;
+    let yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+    return [ xx, yx, zx, 0,  xy, yy, zy, 0,  xz, yz, zz, 0,
+            -(xx*eye[0]+xy*eye[1]+xz*eye[2]),
+            -(yx*eye[0]+yy*eye[1]+yz*eye[2]),
+            -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1 ];
+  }
+};
+const V3 = {
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+  scale:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+  cross:(a,b)=>[a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]],
+  norm:(a)=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];}
+};
+
+//------------------------------------------------------------------
+//  Shaders (mundo 3D: chão + sprites billboard)
+//------------------------------------------------------------------
+const VS = `
+attribute vec3 aPos;
+attribute vec2 aUV;
+uniform mat4 uVP;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec3 uCamPos;
+uniform vec3 uCenter;
+uniform vec2 uSize;
+uniform float uBillboard;
+varying vec2 vUV;
+varying float vDist;
+void main(){
+  vec3 world;
+  if(uBillboard > 0.5){
+    world = uCenter + uCamRight * (aPos.x * uSize.x) + uCamUp * (aPos.y * uSize.y);
+  } else {
+    world = aPos;
+  }
+  vUV = aUV;
+  vDist = length(world - uCamPos);
+  gl_Position = uVP * vec4(world, 1.0);
+}`;
+const FS = `
+precision mediump float;
+uniform sampler2D uTex;
+uniform float uAlphaCutoff;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uFogOn;
+varying vec2 vUV;
+varying float vDist;
+void main(){
+  vec4 c = texture2D(uTex, vUV);
+  if(c.a < uAlphaCutoff) discard;
+  if(uFogOn > 0.5){
+    float f = 1.0 - exp(-uFogDensity * vDist);
+    f = clamp(f, 0.0, 1.0);
+    c.rgb = mix(c.rgb, uFogColor, f);
+  }
+  gl_FragColor = c;
+}`;
+
+function compile(type, src){
+  const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+
+const A = {
+  pos:  gl.getAttribLocation(prog,'aPos'),
+  uv:   gl.getAttribLocation(prog,'aUV'),
+};
+const U = {
+  VP:         gl.getUniformLocation(prog,'uVP'),
+  camRight:   gl.getUniformLocation(prog,'uCamRight'),
+  camUp:      gl.getUniformLocation(prog,'uCamUp'),
+  camPos:     gl.getUniformLocation(prog,'uCamPos'),
+  center:     gl.getUniformLocation(prog,'uCenter'),
+  size:       gl.getUniformLocation(prog,'uSize'),
+  billboard:  gl.getUniformLocation(prog,'uBillboard'),
+  tex:        gl.getUniformLocation(prog,'uTex'),
+  alphaCut:   gl.getUniformLocation(prog,'uAlphaCutoff'),
+  fogColor:   gl.getUniformLocation(prog,'uFogColor'),
+  fogDensity: gl.getUniformLocation(prog,'uFogDensity'),
+  fogOn:      gl.getUniformLocation(prog,'uFogOn'),
+};
+
+// buffers
+const cornerBuf = gl.createBuffer();           // cantos unitários p/ billboards
+gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+  -1,-1, 0,  0,0,
+   1,-1, 0,  1,0,
+   1, 1, 0,  1,1,
+  -1,-1, 0,  0,0,
+   1, 1, 0,  1,1,
+  -1, 1, 0,  0,1,
+]), gl.STATIC_DRAW);
+
+const groundBuf = gl.createBuffer();           // chão gigante (cantos em mundo)
+const G = 4000, T = 8;                          // tamanho / repete a cada T unidades
+gl.bindBuffer(gl.ARRAY_BUFFER, groundBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+  -G,0,-G,  -G/T,-G/T,
+   G,0,-G,   G/T,-G/T,
+   G,0, G,   G/T, G/T,
+  -G,0,-G,  -G/T,-G/T,
+   G,0, G,   G/T, G/T,
+  -G,0, G,  -G/T, G/T,
+]), gl.STATIC_DRAW);
+
+//------------------------------------------------------------------
+//  Texturas procedurais (canvas 2D -> WebGL)
+//------------------------------------------------------------------
+function texFromCanvas(cv, repeat){
+  const t=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cv);
+  const wrap = repeat? gl.REPEAT : gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  return t;
+}
+function newCanvas(s){ const c=document.createElement('canvas'); c.width=c.height=s; return c; }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+
+function makeGround(){
+  const s=256, c=newCanvas(s), x=c.getContext('2d');
+  x.fillStyle='#5a7d3a'; x.fillRect(0,0,s,s);          // grama base
+  for(let i=0;i<2600;i++){                              // textura de terra/grama
+    const g=20+Math.random()*60;
+    x.fillStyle=`rgba(${40+g*0.4|0},${90+g|0},${40+g*0.3|0},${0.25+Math.random()*0.3})`;
+    const px=Math.random()*s, py=Math.random()*s, r=Math.random()*2.5;
+    x.fillRect(px,py,r,r);
+  }
+  for(let i=0;i<40;i++){                                // manchas de terra
+    x.fillStyle=`rgba(${110+rnd(0,40)|0},${85+rnd(0,30)|0},${55+rnd(0,20)|0},0.35)`;
+    x.beginPath(); x.arc(rnd(0,s),rnd(0,s),rnd(6,22),0,7); x.fill();
+  }
+  // borda sutil p/ evitar seams no repeat
+  return texFromCanvas(c, true);
+}
+function makeRock(){
+  const s=128, c=newCanvas(s), x=c.getContext('2d');
+  x.clearRect(0,0,s,s);
+  const cx=s/2, cy=s*0.58;
+  // corpo da pedra
+  const grad=x.createRadialGradient(cx-14,cy-18,8, cx,cy, s*0.5);
+  grad.addColorStop(0,'#9aa0a6'); grad.addColorStop(0.6,'#6e747a'); grad.addColorStop(1,'#43484d');
+  x.fillStyle=grad;
+  x.beginPath();
+  x.moveTo(cx-46,cy+18);
+  x.quadraticCurveTo(cx-54,cy-34, cx-12,cy-44);
+  x.quadraticCurveTo(cx+30,cy-50, cx+44,cy-16);
+  x.quadraticCurveTo(cx+54,cy+22, cx+18,cy+30);
+  x.quadraticCurveTo(cx-20,cy+38, cx-46,cy+18);
+  x.closePath(); x.fill();
+  // sombra
+  x.fillStyle='rgba(0,0,0,0.25)';
+  x.beginPath(); x.ellipse(cx,cy+34,40,10,0,0,7); x.fill();
+  // rachaduras
+  x.strokeStyle='rgba(30,34,38,0.6)'; x.lineWidth=2;
+  x.beginPath(); x.moveTo(cx-10,cy-30); x.lineTo(cx+2,cy-6); x.lineTo(cx-6,cy+18); x.stroke();
+  x.beginPath(); x.moveTo(cx+18,cy-20); x.lineTo(cx+8,cy+2); x.stroke();
+  // brilho
+  x.fillStyle='rgba(255,255,255,0.18)';
+  x.beginPath(); x.ellipse(cx-14,cy-18,12,7,-0.5,0,7); x.fill();
+  return texFromCanvas(c, false);
+}
+function makeCloud(){
+  const s=128, c=newCanvas(s), x=c.getContext('2d');
+  x.clearRect(0,0,s,s);
+  function puff(px,py,r){
+    const g=x.createRadialGradient(px,py,1,px,py,r);
+    g.addColorStop(0,'rgba(255,255,255,0.95)');
+    g.addColorStop(0.7,'rgba(255,255,255,0.55)');
+    g.addColorStop(1,'rgba(255,255,255,0)');
+    x.fillStyle=g; x.beginPath(); x.arc(px,py,r,0,7); x.fill();
+  }
+  puff(54,74,34); puff(86,66,30); puff(38,80,26); puff(70,84,30); puff(100,80,22);
+  return texFromCanvas(c, false);
+}
+// Mão estilo DOOM: pose 0 = relaxada, pose 1 = soco (punho à frente)
+function makeHand(pose){
+  const s=256, c=newCanvas(s), x=c.getContext('2d');
+  x.clearRect(0,0,s,s);
+  const skin='#d8a06b', skinD='#b07d4c', skinL='#ecc193';
+  // braço / antebraço entra de baixo
+  const ax = pose? 118 : 110;
+  x.fillStyle=skinD;
+  x.beginPath();
+  x.moveTo(ax-46, 256);
+  x.lineTo(ax-40, 150);
+  x.quadraticCurveTo(ax, 120, ax+44, 150);
+  x.lineTo(ax+52, 256);
+  x.closePath(); x.fill();
+  x.fillStyle=skin;
+  x.beginPath();
+  x.moveTo(ax-40, 152);
+  x.quadraticCurveTo(ax, 124, ax+40, 152);
+  x.lineTo(ax+40, 175);
+  x.quadraticCurveTo(ax, 150, ax-40, 175);
+  x.closePath(); x.fill();
+  // punho
+  const fx = pose? ax+6 : ax, fy = pose? 96 : 120, fw = pose? 92 : 80, fh = pose? 96 : 84;
+  const g=x.createLinearGradient(fx-fw/2,fy-fh/2,fx+fw/2,fy+fh/2);
+  g.addColorStop(0,skinL); g.addColorStop(0.55,skin); g.addColorStop(1,skinD);
+  x.fillStyle=g;
+  roundRect(x, fx-fw/2, fy-fh/2, fw, fh, 26); x.fill();
+  // dedos (4) + polegar
+  x.fillStyle=skin;
+  if(pose){ // soco: nós dos dedos virados p/ cima/frente
+    for(let i=0;i<4;i++){
+      const dx=fx-fw/2+10+i*((fw-20)/4);
+      roundRect(x, dx, fy-fh/2-12, (fw-20)/4-6, 22, 8); x.fill();
+    }
+    // polegar
+    x.fillStyle=skinD;
+    roundRect(x, fx+fw/2-10, fy-10, 30, 26, 12); x.fill();
+  } else { // relaxada: dedos meio curvados
+    for(let i=0;i<4;i++){
+      const dx=fx-fw/2+8+i*((fw-16)/4);
+      roundRect(x, dx, fy-fh/2+6, (fw-16)/4-6, fh-14, 12); x.fill();
+    }
+    x.fillStyle=skinD;
+    roundRect(x, fx-fw/2-12, fy-2, 26, 30, 12); x.fill();
+  }
+  // sombra sob os nós
+  x.fillStyle='rgba(0,0,0,0.12)';
+  for(let i=0;i<4;i++){ const dx=fx-fw/2+10+i*((fw-20)/4); roundRect(x,dx,fy+fh/2-10,(fw-20)/4-6,8,4); x.fill(); }
+  return texFromCanvas(c, false);
+}
+function roundRect(x,X,Y,W,H,r){
+  x.beginPath();
+  x.moveTo(X+r,Y); x.arcTo(X+W,Y,X+W,Y+H,r); x.arcTo(X+W,Y+H,X,Y+H,r);
+  x.arcTo(X,Y+H,X,Y,r); x.arcTo(X,Y,X+W,Y,r); x.closePath();
+}
+
+const TEX = {
+  ground: makeGround(),
+  rock:   makeRock(),
+  cloud:  makeCloud(),
+  hand0:  makeHand(0),
+  hand1:  makeHand(1),
+};
+
+//------------------------------------------------------------------
+//  Cena: pedras e nuvens
+//------------------------------------------------------------------
+const rocks = [];
+for(let i=0;i<60;i++){
+  const ang=Math.random()*Math.PI*2, rad=rnd(14,260);
+  rocks.push({
+    x:Math.cos(ang)*rad, z:Math.sin(ang)*rad,
+    s:rnd(3.2,8.5), vx:0, vz:0, spin:rnd(-0.4,0.4), flip:Math.random()<0.5?1:-1
+  });
+}
+const clouds = [];
+for(let i=0;i<22;i++){
+  const ang=Math.random()*Math.PI*2, rad=rnd(220,520);
+  clouds.push({ x:Math.cos(ang)*rad, y:rnd(110,210), z:Math.sin(ang)*rad, s:rnd(60,140) });
+}
+
+//------------------------------------------------------------------
+//  Câmera e controles
+//------------------------------------------------------------------
+const cam = { x:0, y:2.4, z:8, yaw:Math.PI, pitch:0, fov:70*Math.PI/180 };
+let keys={};
+addEventListener('keydown',e=>{ keys[e.code]=true; if(e.code==='Space'){ e.preventDefault(); tryPunch(); } });
+addEventListener('keyup',  e=>{ keys[e.code]=false; });
+
+const overlay=document.getElementById('overlay');
+document.getElementById('play').onclick=()=>{ overlay.style.display='none'; canvas.requestPointerLock && canvas.requestPointerLock(); };
+canvas.addEventListener('click',()=>{ if(overlay.style.display==='none'){ canvas.requestPointerLock && canvas.requestPointerLock(); tryPunch(); }});
+document.addEventListener('mousemove',e=>{
+  if(document.pointerLockElement===canvas){
+    cam.yaw   -= e.movementX*0.0024;
+    cam.pitch -= e.movementY*0.0024;
+    cam.pitch = Math.max(-1.2, Math.min(1.2, cam.pitch));
+  }
+});
+// fallback setas (sem pointer lock)
+addEventListener('keydown',e=>{
+  if(document.pointerLockElement!==canvas){
+    if(e.code==='ArrowLeft')  cam.yaw+=0.03;
+    if(e.code==='ArrowRight') cam.yaw-=0.03;
+    if(e.code==='ArrowUp')    cam.pitch=Math.min(1.2,cam.pitch+0.03);
+    if(e.code==='ArrowDown')  cam.pitch=Math.max(-1.2,cam.pitch-0.03);
+  }
+});
+
+//------------------------------------------------------------------
+//  Soco
+//------------------------------------------------------------------
+let punchT=0;           // 0..1 animação
+function tryPunch(){
+  if(punchT>0.05) return;       // já socando
+  punchT=1.0;
+  // nocauteia pedras próximas à frente
+  const f=forward();
+  for(const r of rocks){
+    const dx=r.x-cam.x, dz=r.z-cam.z;
+    const d=Math.hypot(dx,dz);
+    if(d<11){
+      const dot=(dx*f[0]+dz*f[2])/(d||1);
+      if(dot>0.5){ // está à frente
+        const k=14/d;
+        r.vx += (dx/(d||1))*k + f[0]*6;
+        r.vz += (dz/(d||1))*k + f[2]*6;
+      }
+    }
+  }
+}
+function forward(){
+  return [ Math.sin(cam.yaw)*Math.cos(cam.pitch),
+           Math.sin(cam.pitch),
+          -Math.cos(cam.yaw)*Math.cos(cam.pitch) ];
+}
+
+//------------------------------------------------------------------
+//  Render
+//------------------------------------------------------------------
+const skyTop=[0.16,0.42,0.85], skyHor=[0.68,0.83,1.0];
+const fogCol=skyHor;
+let last=performance.now();
+
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now;
+
+  // ---- movimento ----
+  const f=forward();
+  const right=[Math.cos(cam.yaw),0,Math.sin(cam.yaw)];
+  const sp=(keys['ShiftLeft']||keys['ShiftRight']?14:7)*dt;
+  let mx=0,mz=0;
+  if(keys['KeyW']){mx+=f[0];mz+=f[2];}
+  if(keys['KeyS']){mx-=f[0];mz-=f[2];}
+  if(keys['KeyD']){mx+=right[0];mz+=right[2];}
+  if(keys['KeyA']){mx-=right[0];mz-=right[2];}
+  const ml=Math.hypot(mx,mz); if(ml>0){mx/=ml;mz/=ml; cam.x+=mx*sp; cam.z+=mz*sp;}
+  cam.y=2.4 + Math.sin(now*0.0016)*0.06;   // leve "bob" de caminhada
+
+  // ---- soco anim ----
+  if(punchT>0) punchT=Math.max(0,punchT-dt*3.2);
+
+  // ---- física das pedras (knockback) ----
+  for(const r of rocks){
+    if(r.vx||r.vz){ r.x+=r.vx*dt; r.z+=r.vz*dt; r.vx*=0.9; r.vz*=0.9; if(Math.abs(r.vx)<0.01)r.vx=0; if(Math.abs(r.vz)<0.01)r.vz=0; }
+  }
+
+  // ---- matrizes ----
+  const aspect=W()/H();
+  const proj=M4.perspective(cam.fov, aspect, 0.1, 2000);
+  const eye=[cam.x,cam.y,cam.z];
+  const ctr=[cam.x+f[0],cam.y+f[1],cam.z+f[2]];
+  const view=M4.lookAt(eye,ctr,[0,1,0]);
+  const VP=M4.mul(proj,view);
+  const camRight=V3.norm(V3.cross(f,[0,1,0]));
+  const camUp=V3.norm(V3.cross(camRight,f));
+
+  // ---- desenho ----
+  gl.clearColor(skyHor[0],skyHor[1],skyHor[2],1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(U.VP,false,new Float32Array(VP));
+  gl.uniform3fv(U.camRight, camRight);
+  gl.uniform3fv(U.camUp, camUp);
+  gl.uniform3fv(U.camPos, eye);
+  gl.uniform1f(U.fogOn,1.0);
+  gl.uniform3fv(U.fogColor, fogCol);
+  gl.uniform1f(U.fogDensity, 0.0042);
+  gl.uniform1i(U.tex,0);
+  gl.activeTexture(gl.TEXTURE0);
+
+  // céu (gradiente) — desliga profundidade
+  gl.disable(gl.DEPTH_TEST);
+  drawSky();
+  gl.enable(gl.DEPTH_TEST);
+
+  // chão
+  gl.bindBuffer(gl.ARRAY_BUFFER, groundBuf);
+  gl.enableVertexAttribArray(A.pos); gl.vertexAttribPointer(A.pos,3,gl.FLOAT,false,20,0);
+  gl.enableVertexAttribArray(A.uv);  gl.vertexAttribPointer(A.uv,2,gl.FLOAT,false,20,12);
+  gl.uniform1f(U.billboard,0.0);
+  gl.uniform1f(U.alphaCut,0.0);
+  gl.bindTexture(gl.TEXTURE_2D, TEX.ground);
+  gl.drawArrays(gl.TRIANGLES,0,6);
+
+  // nuvens (billboards altas, sem fog)
+  gl.uniform1f(U.fogOn,0.0);
+  for(const c of clouds) drawBillboard([c.x,c.y,c.z],[c.s,c.s*0.6],TEX.cloud,0.35);
+
+  // pedras (billboards no chão, com fog)
+  gl.uniform1f(U.fogOn,1.0);
+  for(const r of rocks) drawBillboard([r.x, r.s*0.5, r.z],[r.s*0.6*r.flip, r.s], TEX.rock,0.5);
+
+  // ---- mão (tela, por cima de tudo) ----
+  drawHand();
+
+  document.getElementById('stat').textContent =
+    `pos(${cam.x.toFixed(0)}, ${cam.z.toFixed(0)})  pedras:${rocks.length}  soco:${punchT>0.05?'🔥':'—'}`;
+  requestAnimationFrame(frame);
+}
+
+function drawBillboard(center, size, tex, cutoff){
+  gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+  gl.enableVertexAttribArray(A.pos); gl.vertexAttribPointer(A.pos,3,gl.FLOAT,false,20,0);
+  gl.enableVertexAttribArray(A.uv);  gl.vertexAttribPointer(A.uv,2,gl.FLOAT,false,20,12);
+  gl.uniform3fv(U.center, center);
+  gl.uniform2fv(U.size, size);
+  gl.uniform1f(U.billboard,1.0);
+  gl.uniform1f(U.alphaCut, cutoff);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.drawArrays(gl.TRIANGLES,0,6);
+}
+
+// céu: dois triângulos em NDC com gradiente por altura
+const skyBuf=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,0,0, 1,-1,0,0, 1,1,0,0, -1,-1,0,0, 1,1,0,0, -1,1,0,0]), gl.STATIC_DRAW);
+const skyVS=`attribute vec2 p; varying float h; void main(){ h=p.y*0.5+0.5; gl_Position=vec4(p,0.999,1.0);} `;
+const skyFS=`precision mediump float; varying float h; uniform vec3 top; uniform vec3 hor;
+ void main(){ float t=smoothstep(0.45,1.0,h); vec3 c=mix(hor,top,t); gl_FragColor=vec4(c,1.0);} `;
+const skyP=gl.createProgram();
+gl.attachShader(skyP, compile(gl.VERTEX_SHADER,skyVS));
+gl.attachShader(skyP, compile(gl.FRAGMENT_SHADER,skyFS));
+gl.linkProgram(skyP);
+const skyA=gl.getAttribLocation(skyP,'p');
+const skyTopU=gl.getUniformLocation(skyP,'top'), skyHorU=gl.getUniformLocation(skyP,'hor');
+function drawSky(){
+  gl.useProgram(skyP);
+  gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+  gl.enableVertexAttribArray(skyA); gl.vertexAttribPointer(skyA,2,gl.FLOAT,false,8,0);
+  gl.uniform3fv(skyTopU, skyTop); gl.uniform3fv(skyHorU, skyHor);
+  gl.drawArrays(gl.TRIANGLES,0,6);
+  gl.useProgram(prog);
+}
+
+// mão: quad em NDC, animação de soco
+const handBuf=gl.createBuffer();
+const handVS=`attribute vec2 p; attribute vec2 uv; varying vec2 v; void main(){ v=uv; gl_Position=vec4(p,0.0,1.0);} `;
+const handFS=`precision mediump float; varying vec2 v; uniform sampler2D t; void main(){ vec4 c=texture2D(t,v); if(c.a<0.4) discard; gl_FragColor=c;} `;
+const handP=gl.createProgram();
+gl.attachShader(handP, compile(gl.VERTEX_SHADER,handVS));
+gl.attachShader(handP, compile(gl.FRAGMENT_SHADER,handFS));
+gl.linkProgram(handP);
+const hApos=gl.getAttribLocation(handP,'p'), hAuv=gl.getAttribLocation(handP,'uv'), hTex=gl.getUniformLocation(handP,'t');
+function drawHand(){
+  gl.disable(gl.DEPTH_TEST);
+  // animação: soco vem "pra frente" (maior + desce um pouco) e recua
+  const t=punchT;
+  const scale=1.0 + (t>0? Math.sin(t*Math.PI)*0.28 : 0);
+  const yoff = -0.62 + (t>0? Math.sin(t*Math.PI)*-0.10 : 0);
+  const w=0.62*scale, h=0.78*scale;
+  const x0=-w, x1=w, y0=yoff-h, y1=yoff+h*0.15;
+  const data=new Float32Array([
+    x0,y0, 0,0,   x1,y0, 1,0,   x1,y1, 1,1,
+    x0,y0, 0,0,   x1,y1, 1,1,   x0,y1, 0,1
+  ]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, handBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  gl.useProgram(handP);
+  gl.enableVertexAttribArray(hApos); gl.vertexAttribPointer(hApos,2,gl.FLOAT,false,16,0);
+  gl.enableVertexAttribArray(hAuv);  gl.vertexAttribPointer(hAuv,2,gl.FLOAT,false,16,8);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, t>0.45? TEX.hand1 : TEX.hand0);
+  gl.uniform1i(hTex,0);
+  gl.drawArrays(gl.TRIANGLES,0,6);
+  gl.useProgram(prog);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

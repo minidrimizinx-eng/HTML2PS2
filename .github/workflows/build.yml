@@ -1,0 +1,30 @@
+name: Build PS2 ISO
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ps2dev/ps2dev:latest
+    steps:
+      - name: Dependencias
+        run: apk add --no-cache build-base git bash python3 py3-pip
+
+      - uses: actions/checkout@v4
+
+      - name: pycdlib (gerador de ISO)
+        run: pip install --break-system-packages pycdlib
+
+      - name: Compilar e gerar ISO
+        run: bash build.sh
+
+      - name: Publicar ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: PS2RPG-iso
+          path: |
+            dist/PS2RPG.iso
+            dist/PS2RPG.ELF

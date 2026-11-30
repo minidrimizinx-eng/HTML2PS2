@@ -1,0 +1,6 @@
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf
+*.iso binary
+*.ELF binary
+*.png binary
