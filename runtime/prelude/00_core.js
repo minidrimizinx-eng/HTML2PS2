@@ -18,8 +18,13 @@ G.history = { length: 1, state: null, pushState: function () {}, replaceState: f
 
 /* ---------- console ---------- */
 function __fmt(a) {
-  var out = [];
-  for (var i = 0; i < a.length; i++) {
+  var out = [], i0 = 0;
+  /* console.log('%c texto', 'css...'): tira o %c e os estilos */
+  if (typeof a[0] === 'string' && a[0].indexOf('%c') >= 0) {
+    var nc = a[0].split('%c').length - 1;
+    out.push(a[0].replace(/%c/g, '').replace(/\s+/g, ' ').trim()); i0 = 1 + nc;
+  }
+  for (var i = i0; i < a.length; i++) {
     var v = a[i];
     if (typeof v === 'string') out.push(v);
     else if (v instanceof Error) out.push(v.name + ': ' + v.message);
@@ -29,6 +34,10 @@ function __fmt(a) {
   return out.join(' ');
 }
 var __timers0 = {};
+/* ultimas linhas do console (mostradas na tela com fps:"detalhe") */
+var __logTail = [];
+var __nlog = N.log;
+N.log = function (s) { s = String(s); __logTail.push(s.length > 90 ? s.slice(0, 90) + '...' : s); if (__logTail.length > 10) __logTail.shift(); __nlog(s); };
 G.console = {
   log: function () { N.log(__fmt(arguments)); }, info: function () { N.log(__fmt(arguments)); },
   debug: function () { N.log(__fmt(arguments)); },
@@ -213,6 +222,33 @@ function __hsl(h, s, l) {
 }
 function __num(s, scale) { s = s.trim(); if (s.charAt(s.length - 1) === '%') return parseFloat(s) * scale / 100; return parseFloat(s); }
 /* devolve [r,g,b,a] (rgb 0..255, a 0..1) ou null */
+/* Intl minimo (o QuickJS nao tem). Sem Segmenter: as bibliotecas usam o caminho alternativo. */
+if (typeof G.Intl === 'undefined') {
+  (function () {
+    var NF = function (loc, o) { this._o = o || {}; };
+    NF.prototype.format = function (n) {
+      var o = this._o, d = o.maximumFractionDigits;
+      var s = d !== undefined ? (+n).toFixed(Math.min(20, d)).replace(/\.?0+$/, '') : String(+n);
+      if (o.minimumFractionDigits) s = (+n).toFixed(o.minimumFractionDigits);
+      if (o.useGrouping !== false) { var p = s.split('.'); p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ','); s = p.join('.'); }
+      if (o.style === 'percent') s = (n * 100).toFixed(o.maximumFractionDigits || 0) + '%';
+      return s;
+    };
+    NF.prototype.formatToParts = function (n) { return [{ type: 'integer', value: this.format(n) }]; };
+    NF.prototype.resolvedOptions = function () { return { locale: 'pt-BR', numberingSystem: 'latn' }; };
+    var DF = function (loc, o) { this._o = o || {}; };
+    DF.prototype.format = function (d) { d = d === undefined ? new Date() : new Date(d); return d.toLocaleString(); };
+    DF.prototype.formatToParts = function (d) { return [{ type: 'literal', value: this.format(d) }]; };
+    DF.prototype.resolvedOptions = function () { return { locale: 'pt-BR', timeZone: 'UTC', calendar: 'gregory' }; };
+    var CO = function (loc, o) { this._o = o || {}; };
+    CO.prototype.compare = function (a, b) { a = String(a); b = String(b); if (this._o.sensitivity === 'base' || this._o.sensitivity === 'accent') { a = a.toLowerCase(); b = b.toLowerCase(); } return a < b ? -1 : a > b ? 1 : 0; };
+    CO.prototype.resolvedOptions = function () { return { locale: 'pt-BR' }; };
+    var PR = function () {};
+    PR.prototype.select = function (n) { return n === 1 ? 'one' : 'other'; };
+    var mk = function (C) { var f = function (l, o) { return new C(l, o); }; f.prototype = C.prototype; f.supportedLocalesOf = function (l) { return [].concat(l || []); }; return f; };
+    G.Intl = { NumberFormat: mk(NF), DateTimeFormat: mk(DF), Collator: mk(CO), PluralRules: mk(PR), getCanonicalLocales: function (l) { return [].concat(l || []); } };
+  })();
+}
 function parseColor(str) {
   if (str == null) return null;
   if (typeof str !== 'string') str = String(str);

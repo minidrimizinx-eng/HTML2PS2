@@ -22,6 +22,9 @@ static STex tx[4096];
 void be_init(int *w, int *h){ *w = W; *h = H; }
 void be_video(int zbuf){ (void)zbuf; }
 void be_log(const char *s){ fputs(s, stderr); }
+void be_fatal(const char *msg){ fprintf(stderr, "[FATAL] %s\n", msg); exit(2); }
+void be_stage(const char *s){ (void)s; }
+void be_busy(int on){ (void)on; }
 double be_now_ms(void){ return frame * (1000.0/59.94); }
 
 void be_begin(int r, int g, int b){

@@ -19,7 +19,7 @@ import (
 //go:embed runtime.elf
 var runtimeELF []byte
 
-const version = "1.2"
+const version = "1.2.1"
 
 func pause() {
 	if runtime.GOOS == "windows" && os.Getenv("PROMPT") == "" {
@@ -161,6 +161,11 @@ func main() {
 		}
 		fmt.Println("GAME.PAK salvo em", *pakOnly)
 		return
+	}
+	if alt := os.Getenv("H2P_RUNTIME"); alt != "" { // testes: usa outro runtime.elf
+		if b, err := os.ReadFile(alt); err == nil {
+			runtimeELF = b
+		}
 	}
 	if len(runtimeELF) < 1024 {
 		fail("este html2ps2 foi compilado sem o runtime do PS2 (runtime.elf)")

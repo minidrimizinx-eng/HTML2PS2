@@ -299,7 +299,9 @@ function __drawOverlay(now) {
       var nm = ['entrada', 'jogo', 'dom', 'desenho', 'gpu'];
       for (var k = 0; k < 5; k++) __drawGlyphs(nm[k] + ' ' + __prof[k].toFixed(1), SW - 120, 40 + k * 16, 13, false, false, 255, 255, 0, 255, I, 0);
       if (__glOn) __drawGlyphs('webgl ' + __prof[5].toFixed(1), SW - 120, 40 + 5 * 16, 13, false, false, 255, 255, 0, 255, I, 0);
+      if (N.mem) { if (!(__frameNo % 30)) __memTxt = 'mem ' + (N.mem()[0] / 1024).toFixed(1) + ' MB'; __drawGlyphs(__memTxt, SW - 120, 40 + 6 * 16, 13, false, false, 255, 255, 0, 255, I, 0); }
+      for (var q = 0; q < __logTail.length; q++) __drawGlyphs(__logTail[q], 6, SH - 8 - (__logTail.length - q) * 14, 11, false, false, 255, 255, 160, 255, I, 0);
     }
   }
 }
-var __fps = 60, __lastFrame = 0;
+var __fps = 60, __lastFrame = 0, __memTxt = '', __frameNo = 0;

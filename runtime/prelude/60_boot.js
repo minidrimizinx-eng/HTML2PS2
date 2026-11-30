@@ -156,7 +156,7 @@ G.__h2p_frame = function () {
     try { __boot(); } catch (e) { __reportError(e); __started = true; }
   }
   if (__lastFrame) { var dt = now - __lastFrame; if (dt > 0) __fps = __fps * 0.9 + (1000 / dt) * 0.1; }
-  __lastFrame = now;
+  __lastFrame = now; __frameNo++;
   var p0 = N.now();
   try { __pollInput(now); } catch (e) { __reportError(e); }
   __runTimers(now);

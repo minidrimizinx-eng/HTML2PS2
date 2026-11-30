@@ -486,13 +486,23 @@ __defElem('HTMLLabelElement', ['label'], {});
 __defElem('HTMLFormElement', ['form'], { submit: function () {}, reset: function () {} });
 
 /* <img> e Image */
+/* imagens data: embutidas no codigo foram convertidas pelo compilador (nome = fnv1a da URI) */
+function __dataName(src) {
+  if (!/^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i.test(src)) return null;
+  var h = 0x811c9dc5;
+  for (var i = 0; i < src.length; i++) { h ^= src.charCodeAt(i) & 255; h = Math.imul(h, 16777619); }
+  return '__data/' + ('0000000' + (h >>> 0).toString(16)).slice(-8);
+}
 function __loadImage(img, src) {
   img._loaded = false; img._tex = -1; img._nw = 0; img._nh = 0;
   if (!src) return;
-  var path = resolvePath(src, __docBase);
-  var info = /^data:/i.test(src) ? null : N.image(path);
+  var isData = /^data:/i.test(src);
+  var path = isData ? __dataName(src) : resolvePath(src, __docBase);
+  var info = path ? N.image(path) : null;
+  if (!info && isData && /^data:image\/(png|jpe?g|gif|bmp);base64,/i.test(src)) info = N.imageData(src);   /* decodifica no PS2 */
   var ok = !!info;
   if (ok) { img._tex = info[0]; img._nw = info[1]; img._nh = info[2]; img._opaque = !!info[3]; img._avg = [info[4], info[5], info[6]]; img._loaded = true; }
+  else if (isData) console.warn('imagem data: em formato nao suportado: ' + src.slice(0, 40) + '...');
   else console.warn('imagem nao encontrada: ' + src + ' (o compilador inclui apenas arquivos da pasta do jogo)');
   __touch();
   var ev = ok ? 'load' : 'error';

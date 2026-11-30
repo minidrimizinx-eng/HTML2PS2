@@ -312,8 +312,15 @@ GLP.pixelStorei = function (p, v) {
 };
 
 /* ---------- buffers ---------- */
-GLP.createBuffer = function () { var b = new WebGLBuffer(); b._data = new Uint8Array(0); b._views = {}; b._usage = 0x88E4; return b; };
-GLP.deleteBuffer = function (b) { if (b) { b._data = new Uint8Array(0); b._views = {}; } };
+GLP.createBuffer = function () { var b = new WebGLBuffer(); b._data = new Uint8Array(0); b._size = 0; b._views = {}; b._usage = 0x88E4; return b; };
+GLP.deleteBuffer = function (b) { if (b) { b._data = new Uint8Array(0); b._size = 0; b._views = {}; } };
+/* buffers crescem sob demanda: bufferData(tamanho) ou dados zerados nao alocam nada ate o jogo escrever.
+   (Phaser cria ~10 buffers de 688 KB quase vazios - no PS2 isso esgotava a memoria) */
+function __glBufGrow(b, need) {
+  if (need <= b._data.length) return;
+  var n = Math.min(b._size, Math.max(need, b._data.length * 2, 4096));
+  var d = new Uint8Array(n); d.set(b._data); b._data = d; b._views = {};
+}
 GLP.isBuffer = function (b) { return b instanceof WebGLBuffer; };
 GLP._bufFor = function (t) { return t === 0x8893 ? this._vao._elem : t === 0x8892 ? this._abuf : (this._ubufs[t] || null); };
 GLP.bindBuffer = function (t, b) {
@@ -325,11 +332,13 @@ GLP.bindBufferBase = function (t, i, b) { this.bindBuffer(t, b); };
 GLP.bindBufferRange = function (t, i, b) { this.bindBuffer(t, b); };
 GLP.bufferData = function (t, src, usage, srcOff, len) {
   var b = this._bufFor(t); if (!b) { this._seterr(0x502); return; }
-  if (typeof src === 'number') b._data = new Uint8Array(Math.max(0, src | 0));
+  if (typeof src === 'number') { b._size = Math.max(0, src | 0); b._data = new Uint8Array(0); }
   else {
     var by = __glBytes(src);
     if (srcOff !== undefined && src && src.BYTES_PER_ELEMENT) { var bpe = src.BYTES_PER_ELEMENT; by = by.subarray(srcOff * bpe, len ? (srcOff + len) * bpe : by.length); }
-    b._data = new Uint8Array(by.length); b._data.set(by);
+    b._size = by.length;
+    if (by.length > 65536 && N.allZero && N.allZero(by)) b._data = new Uint8Array(0);
+    else { b._data = new Uint8Array(by.length); b._data.set(by); }
   }
   b._views = {}; b._usage = usage;
 };
@@ -337,12 +346,13 @@ GLP.bufferSubData = function (t, off, src, srcOff, len) {
   var b = this._bufFor(t); if (!b) { this._seterr(0x502); return; }
   var by = __glBytes(src);
   if (srcOff !== undefined && src && src.BYTES_PER_ELEMENT) { var bpe = src.BYTES_PER_ELEMENT; by = by.subarray(srcOff * bpe, len ? (srcOff + len) * bpe : by.length); }
-  if (off + by.length > b._data.length) { this._seterr(0x501); return; }
+  if (off + by.length > b._size) { this._seterr(0x501); return; }
+  __glBufGrow(b, off + by.length);
   b._data.set(by, off);
 };
-GLP.getBufferParameter = function (t, p) { var b = this._bufFor(t); if (!b) return null; return p === 0x8764 ? b._data.length : b._usage; };
-GLP.getBufferSubData = function (t, off, dst, dstOff, len) { var b = this._bufFor(t); if (!b) return; var by = __glBytes(dst); by.set(b._data.subarray(off, off + by.length)); };
-GLP.copyBufferSubData = function (rt, wt, ro, wo, size) { var r = this._bufFor(rt), w = this._bufFor(wt); if (r && w) { w._data.set(r._data.subarray(ro, ro + size), wo); } };
+GLP.getBufferParameter = function (t, p) { var b = this._bufFor(t); if (!b) return null; return p === 0x8764 ? b._size : b._usage; };
+GLP.getBufferSubData = function (t, off, dst, dstOff, len) { var b = this._bufFor(t); if (!b) return; var by = __glBytes(dst); __glBufGrow(b, Math.min(b._size, off + by.length)); by.set(b._data.subarray(off, off + by.length)); };
+GLP.copyBufferSubData = function (rt, wt, ro, wo, size) { var r = this._bufFor(rt), w = this._bufFor(wt); if (r && w) { __glBufGrow(r, Math.min(r._size, ro + size)); __glBufGrow(w, Math.min(w._size, wo + size)); w._data.set(r._data.subarray(ro, ro + size), wo); } };
 
 /* ---------- atributos ---------- */
 GLP.enableVertexAttribArray = function (i) { if (i >= 0 && i < 16) this._vao._a[i].en = true; };
@@ -689,8 +699,17 @@ function __glPut(out, i, fmt, a, b, c, d, ch) {
   else if (fmt === E.LUMINANCE) { out[o] = out[o + 1] = out[o + 2] = a; out[o + 3] = 255; }
   else { out[o] = a; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 255; }
 }
+/* textura vazia (texImage2D sem dados, ex.: render targets): nao gasta memoria ate ser usada.
+   Engines como o Phaser criam dezenas delas - no PS2 isso esgotava os 32 MB */
+var __glEmptyId = -2;
+function __glEmptyTex() { if (__glEmptyId === -2) __glEmptyId = N.texNew(1, 1, new Uint8Array(4)); return __glEmptyId; }
+GLP._empty = function (t, w, h) {
+  if (t._own && t._id >= 0) N.texFree(t._id);
+  t._id = __glEmptyTex(); t._own = false; t._w = w; t._h = h; t._flip = false; t._sub = -1; t._pix = null; t._empty = true;
+};
 /* envia RGBA8 para o GS (limitado para caber na VRAM) */
 GLP._upload = function (t, w, h, rgba, flip) {
+  t._empty = false;
   if (flip) {
     var row = w * 4, tmp = new Uint8Array(row);
     for (var y = 0; y < (h >> 1); y++) { var a = y * row, b = (h - 1 - y) * row; tmp.set(rgba.subarray(a, a + row)); rgba.copyWithin(a, b, b + row); rgba.set(tmp, b); }
@@ -743,6 +762,7 @@ GLP.texImage2D = function (target, level, ifmt, a, b, c, d, e, f) {
   if (px instanceof ArrayBuffer) px = new Uint8Array(px);
   if (px && arguments.length > 9 && arguments[9]) px = px.subarray(arguments[9]);
   if (w <= 0 || h <= 0) { t._id = -1; return; }
+  if (!px) { this._empty(t, w, h); return; }
   this._upload(t, w, h, __glToRGBA(w, h, fmt, type, px, this._align), this._flipY && !!px);
 };
 GLP.texSubImage2D = function (target, level, x, y, a, b, c, d, e) {
@@ -754,13 +774,14 @@ GLP.texSubImage2D = function (target, level, x, y, a, b, c, d, e) {
     if (src && src.data && src.width) { w = src.width; h = src.height; rgba = __glToRGBA(w, h, 0x1908, 0x1401, src.data, 1); }
     else { if (x === 0 && y === 0) this._texSource(t, src); return; }
   } else { w = a | 0; h = b | 0; rgba = __glToRGBA(w, h, c, d, e, this._align); }
+  if (!t._pix && t._empty && !(x === 0 && y === 0 && w >= t._w && h >= t._h)) t._pix = new Uint8Array(t._w * t._h * 4);
   if (!t._pix) { if (x === 0 && y === 0) this._upload(t, w, h, rgba, this._flipY); return; }
   if (this._flipY) { var row = w * 4, tmp = new Uint8Array(row); for (var r = 0; r < (h >> 1); r++) { var p0 = r * row, p1 = (h - 1 - r) * row; tmp.set(rgba.subarray(p0, p0 + row)); rgba.copyWithin(p0, p1, p1 + row); rgba.set(tmp, p1); } }
   var W = t._w, H = t._h, pix = t._pix;
   for (var yy = 0; yy < h; yy++) { var ty = y + yy; if (ty < 0 || ty >= H) continue; for (var xx = 0; xx < w; xx++) { var tx = x + xx; if (tx < 0 || tx >= W) continue; var s = (yy * w + xx) * 4, o = (ty * W + tx) * 4; pix[o] = rgba[s]; pix[o + 1] = rgba[s + 1]; pix[o + 2] = rgba[s + 2]; pix[o + 3] = rgba[s + 3]; } }
   this._upload(t, W, H, pix, false);
 };
-GLP.texStorage2D = function (target, levels, ifmt, w, h) { var t = this._texFor(target); if (t && !t._pix && t._sub < 0) this._upload(t, w, h, new Uint8Array(w * h * 4), false); };
+GLP.texStorage2D = function (target, levels, ifmt, w, h) { var t = this._texFor(target); if (t && !t._pix && t._sub < 0) this._empty(t, w, h); };
 GLP.texImage3D = GLP.texSubImage3D = GLP.texStorage3D = GLP.compressedTexImage2D = GLP.compressedTexSubImage2D = GLP.compressedTexImage3D = GLP.copyTexImage2D = GLP.copyTexSubImage2D = GLP.copyTexSubImage3D = function () {};
 GLP.createSampler = function () { return new WebGLSampler(); };
 GLP.bindSampler = GLP.deleteSampler = GLP.samplerParameteri = GLP.samplerParameterf = function () {};
@@ -1019,6 +1040,16 @@ GLP._draw = function (mode, first, count, idx, instances, eb, ibpe, ioff) {
       if (needFC && w > 1e-6) { var iw = 1 / w; fx = vx + (x * iw + 1) * 0.5 * vw; fy = vy + (y * iw + 1) * 0.5 * vh; fz = dr[0] + (z * iw + 1) * 0.5 * (dr[1] - dr[0]); fw = iw; }
       T.u = -1;
       var col = fs.run(VO, 0, fx, fy, fz, fw, true);
+      if (T.u >= 0) {
+        /* a cor depende da textura? (ex.: Phaser ignora a textura nos preenchimentos) */
+        var c0 = col[0], c1 = col[1], c2 = col[2], c3 = col[3], dd = D.d, tu = T.u, tsv = T.s, ttv = T.t;
+        T.zero = true;
+        var colz = fs.run(VO, 0, fx, fy, fz, fw, true);
+        T.zero = false;
+        D.d = dd; T.u = tu; T.s = tsv; T.t = ttv;
+        if (Math.abs(colz[0] - c0) < 1e-5 && Math.abs(colz[1] - c1) < 1e-5 && Math.abs(colz[2] - c2) < 1e-5 && Math.abs(colz[3] - c3) < 1e-5) T.u = -1;
+        col = [c0, c1, c2, c3];
+      }
       if (npv * 13 + 13 > PV.length) { var np = new Float64Array(PV.length * 2); np.set(PV); PV = __glPV = np; }
       var o = npv * 13;
       PV[o] = x; PV[o + 1] = y; PV[o + 2] = z; PV[o + 3] = w;

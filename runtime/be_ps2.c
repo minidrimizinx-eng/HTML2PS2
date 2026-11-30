@@ -13,18 +13,123 @@
 #include <gsKit.h>
 #include <gsInline.h>
 #include <dmaKit.h>
+#include <debug.h>
+#include <ee_debug.h>
 #include "backend.h"
 
 static GSGLOBAL *gs;
 #define BLEND_NORMAL GS_SETREG_ALPHA(0, 1, 0, 1, 0)
 static int skip_draw = 0;
 
+/* ---------------- diagnostico: tela de texto, log, travamentos ---------------- */
+extern void *_gp;
+static volatile int video_on = 0, text_on = 0, screen_locked = 0;
+static int zbuf_on = 0, want_z = 0;
+#define LOGN 24
+#define LOGW 100
+static char logr[LOGN][LOGW]; static int logw = 0, logn = 0;
+static char curline[LOGW]; static int curlen = 0;
+static const char *volatile stage = "inicio";
+static volatile unsigned int wd_frames = 0; static volatile int wd_pause = 0;
+void be_stage(const char *s){ stage = s; }
+void be_busy(int on){ wd_pause = on; }
+void be_log(const char *s){
+    printf("%s", s);
+    for(const char *p = s; *p; p++){
+        if(*p == '\n'){ curline[curlen] = 0; memcpy(logr[logw], curline, curlen + 1); logw = (logw + 1) % LOGN; if(logn < LOGN) logn++; curlen = 0; }
+        else if(curlen < LOGW - 4) curline[curlen++] = (*p >= 32 && *p < 127) ? *p : (*p == '\t' ? ' ' : '?');
+    }
+    if(text_on && !video_on && !screen_locked){   /* tela de inicializacao: mostra as mensagens */
+        char b[LOGW]; int n = 0;
+        for(const char *p = s; *p && n < LOGW - 2; p++) b[n++] = (*p == '\n' || (*p >= 32 && *p < 127)) ? *p : '?';
+        b[n] = 0; scr_printf("%s", b);
+    }
+}
+static void text_screen(u32 bg, const char *title){
+    init_scr(); scr_setbgcolor(bg); scr_clear(); scr_setfontcolor(0xffffff);
+    scr_printf("\n\n  %s\n\n", title);
+}
+static void print_log_tail(int max){
+    int n = logn < max ? logn : max;
+    for(int i = n; i > 0; i--){ int k = (logw - i + LOGN * 2) % LOGN; scr_printf("  %.74s\n", logr[k]); }
+    if(curlen){ curline[curlen] = 0; scr_printf("  %.74s\n", curline); }
+}
+void be_fatal(const char *msg){
+    printf("%s\n", msg);
+    video_on = 0; text_on = 1; screen_locked = 1;
+    text_screen(0x000060, "HTML2PS2 - erro fatal");
+    scr_printf("  %.300s\n\n  Ultimas mensagens:\n", msg);
+    print_log_tail(16);
+    for(;;) SleepThread();
+}
+/* excecao da CPU (ponteiro invalido, instrucao invalida...): mostra onde foi em vez de tela preta */
+static volatile u32 cr_code, cr_epc, cr_bad, cr_ra, cr_sp; static volatile int crashing = 0;
+static u128 cr_stack[32768 / 16] __attribute__((aligned(128)));
+static void crash_screen(void){
+    static const char *nm[14] = {"interrupcao", "TLB mod", "endereco invalido (leitura)", "endereco invalido (escrita)",
+        "endereco desalinhado (leitura)", "endereco desalinhado (escrita)", "erro de barramento (instrucao)", "erro de barramento (dados)",
+        "syscall", "break", "instrucao invalida", "coprocessador indisponivel", "overflow", "trap"};
+    video_on = 0; text_on = 1; screen_locked = 1;
+    text_screen(0x400000, "HTML2PS2 - o jogo travou (excecao da CPU)");
+    scr_printf("  %s (codigo %d)\n  EPC %08X   endereco %08X\n  RA  %08X   SP %08X\n  etapa: %.60s\n\n  Ultimas mensagens:\n",
+        cr_code < 14 ? nm[cr_code] : "?", (int)cr_code, (unsigned)cr_epc, (unsigned)cr_bad, (unsigned)cr_ra, (unsigned)cr_sp, stage ? stage : "?");
+    print_log_tail(14);
+    scr_printf("\n  Tire uma foto desta tela e envie junto com o jogo.\n");
+    for(;;) SleepThread();
+}
+static int crash_handler(EE_RegFrame *f){
+    if(!crashing){
+        crashing = 1;
+        cr_code = (f->cause >> 2) & 31; cr_epc = f->epc; cr_bad = f->badvaddr; cr_ra = f->ra[0]; cr_sp = f->sp[0];
+    }
+    /* volta da excecao direto para crash_screen, com uma pilha nova */
+    f->epc = (u32)crash_screen;
+    f->sp[0] = (u32)&cr_stack[32768 / 16 - 4]; f->sp[1] = 0; f->sp[2] = 0; f->sp[3] = 0;
+    return 0;
+}
+/* watchdog: se nenhum quadro for desenhado por 20 s, mostra o aviso (em vez de congelar) */
+static volatile int wd_tid = -1, wd_stall = 0; static volatile unsigned int wd_last = 0;
+static unsigned char wd_stack[16384] __attribute__((aligned(16)));
+static s32 wd_vblank(s32 cause){
+    (void)cause;
+    if(video_on && !text_on && !wd_pause && !crashing){
+        if(wd_frames != wd_last){ wd_last = wd_frames; wd_stall = 0; }
+        else if(++wd_stall == 60 * 20 && wd_tid >= 0) iWakeupThread(wd_tid);
+    } else wd_stall = 0;
+    ExitHandler();
+    return 0;
+}
+static void wd_thread(void *arg){
+    (void)arg;
+    SleepThread();
+    video_on = 0; text_on = 1; screen_locked = 1;
+    text_screen(0x004040, "HTML2PS2 - o jogo parou de responder");
+    scr_printf("  Nenhum quadro desenhado nos ultimos 20 segundos.\n  (laco infinito no JavaScript ou trabalho pesado demais)\n  etapa: %.60s\n\n  Ultimas mensagens:\n", stage ? stage : "?");
+    print_log_tail(14);
+    for(;;) SleepThread();
+}
+static void diag_install(void){
+    ee_dbg_install(1);
+    for(int i = 1; i <= 13; i++) if(i != 8 && i != 9) ee_dbg_set_level1_handler(i, crash_handler);
+    /* o watchdog precisa de prioridade maior (numero menor) que a thread principal */
+    ee_thread_status_t st; int me = GetThreadId(), pr = 64;
+    if(ReferThreadStatus(me, &st) >= 0) pr = st.current_priority;
+    if(pr < 2){ ChangeThreadPriority(me, 2); pr = 2; }
+    ee_thread_t t; memset(&t, 0, sizeof(t));
+    t.func = (void*)wd_thread; t.stack = wd_stack; t.stack_size = sizeof(wd_stack);
+    t.gp_reg = &_gp; t.initial_priority = pr - 1;
+    int id = CreateThread(&t);
+    if(id >= 0){ StartThread(id, NULL); wd_tid = id; AddIntcHandler(INTC_VBLANK_S, wd_vblank, -1); EnableIntc(INTC_VBLANK_S); }
+}
+
 /* ---------------- video ---------------- */
-static int video_on = 0, zbuf_on = 0;
-/* inicializa o GS. zbuf = 1 aloca o Z-buffer (16 bits) usado pelo WebGL */
-void be_video(int zbuf){
+/* zbuf = 1 reserva o Z-buffer (16 bits) usado pelo WebGL. O GS so e ligado no primeiro quadro:
+   ate la a tela de texto mostra o progresso da inicializacao */
+void be_video(int zbuf){ want_z = zbuf ? 1 : 0; }
+static void video_start(void){
     if(video_on) return;
-    video_on = 1; zbuf_on = zbuf ? 1 : 0;
+    text_on = 0;
+    video_on = 1; zbuf_on = want_z;
     gs = gsKit_init_global();
     gs->Mode = GS_MODE_NTSC;
     gs->Interlace = GS_INTERLACED;
@@ -49,6 +154,10 @@ void be_video(int zbuf){
 }
 void be_init(int *w, int *h){
     SifInitRpc(0);
+    text_on = 1;
+    init_scr(); scr_setbgcolor(0x201008); scr_clear();
+    scr_printf("\n\n  HTML2PS2 " H2P_VERSION "\n\n");
+    diag_install();
     *w = 640; *h = 448;
 
     /* controles */
@@ -59,17 +168,27 @@ void be_init(int *w, int *h){
     padInit(0);
 }
 
+static void set_test3d(int ztest, int atest);
+static void set_zmask(int mask);
 void be_begin(int r, int g, int b){
-    if(!video_on) be_video(0);
+    if(!video_on) video_start();
     gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
     gsKit_set_scissor(gs, GS_SCISSOR_RESET);
     skip_draw = 0;
     gsKit_clear(gs, GS_SETREG_RGBAQ(r, g, b, 0x80, 0x00));
     gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+    if(zbuf_on){
+        /* com Z-buffer ligado: Z volta ao fundo todo quadro e o 2D desenha sem teste de Z.
+           (sem isto, jogos WebGL 2D que nunca limpam o depth ficavam com a tela preta) */
+        be_zclear(0, 0, 639, 447);
+        set_test3d(0, 0);
+        set_zmask(0);
+    }
 }
 void be_end(void){
     gsKit_queue_exec(gs);
     gsKit_sync_flip(gs);
+    wd_frames++;
     gsKit_TexManager_nextFrame(gs);
 }
 void be_scissor(int x0, int y0, int x1, int y1){
@@ -109,7 +228,7 @@ int be_tex_new(int w, int h, int stride, void *pixels){
 }
 void be_tex_free(int id){
     if(id < 0 || id >= MAXT || !tex[id].used) return;
-    gsKit_TexManager_free(gs, &tex[id].t);
+    if(gs) gsKit_TexManager_free(gs, &tex[id].t);
     tex[id].used = 0;
 }
 static void clamp_region(int w, int h){
@@ -252,7 +371,6 @@ double be_now_ms(void){
     clk_total += (unsigned int)(c - clk_last); clk_last = c;
     return (double)(clk_total / 294912ULL) + (double)(clk_total % 294912ULL) / 294912.0;
 }
-void be_log(const char *s){ printf("%s", s); }
 
 /* ---------------- GAME.PAK ---------------- */
 static unsigned char *read_cd(size_t *size){

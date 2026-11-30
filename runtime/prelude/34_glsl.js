@@ -1172,7 +1172,8 @@ var __GLSL = (function () {
     /* texturas (fragment por vertice): registra a primeira amostra */
     var T = rt.__T = { u: -1, s: 0, t: 0, size: null };
     rt.__D = { d: 0 };
-    rt.__tex = function (unit, uv) { if (T.u < 0) { T.u = unit; T.s = uv[0]; T.t = uv[1]; } return [1, 1, 1, 1]; };
+    /* T.zero: segunda passada (textura = 0) para saber se a cor depende mesmo da textura */
+    rt.__tex = function (unit, uv) { if (T.zero) return [0, 0, 0, 0]; if (T.u < 0) { T.u = unit; T.s = uv[0]; T.t = uv[1]; } return [1, 1, 1, 1]; };
     rt.__texV = function () { return [0, 0, 0, 1]; };
     rt.__proj3 = function (v) { return [v[0] / v[2], v[1] / v[2]]; };
     rt.__proj4 = function (v) { return [v[0] / v[3], v[1] / v[3]]; };

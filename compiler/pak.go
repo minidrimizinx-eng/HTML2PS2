@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/draw"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,6 +61,20 @@ func convertImage(path string) (*pakEntry, string, error) {
 		return nil, "", err
 	}
 	defer f.Close()
+	return convertImageReader(f)
+}
+
+// imagens embutidas no codigo (data:image/...;base64,...) viram imagens do pacote.
+// O runtime encontra pelo nome "__data/<fnv1a da URI>".
+var dataImageRe = regexp.MustCompile(`data:image/(?:png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/]+=*`)
+
+func dataImageName(uri []byte) string {
+	h := fnv.New32a()
+	h.Write(uri)
+	return fmt.Sprintf("__data/%08x", h.Sum32())
+}
+
+func convertImageReader(f io.Reader) (*pakEntry, string, error) {
 	img, _, err := image.Decode(f)
 	if err != nil {
 		return nil, "", fmt.Errorf("nao consegui ler a imagem: %v", err)
@@ -152,6 +169,7 @@ func sqrt(x float64) float64 {
 func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(string)) ([]byte, *Stats, error) {
 	st := &Stats{}
 	var entries []*pakEntry
+	dataSeen := map[string]bool{}
 	var paths []string
 	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -220,6 +238,26 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 			data = embeddedMedia.ReplaceAll(data, []byte("data:$1;base64,"))
 			if saved := before - len(data); saved > 4096 {
 				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %.1f MB de som/fonte embutido removido (o PS2 roda sem som)", rel, float64(saved)/(1<<20)))
+			}
+		}
+		if ext := strings.ToLower(filepath.Ext(p)); ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".css" || ext == ".json" {
+			for _, uri := range dataImageRe.FindAll(data, -1) {
+				name := dataImageName(uri)
+				if dataSeen[name] || len(uri) > 6<<20 {
+					continue
+				}
+				dataSeen[name] = true
+				raw, err := base64.StdEncoding.DecodeString(string(uri[bytes.IndexByte(uri, ',')+1:]))
+				if err != nil {
+					continue
+				}
+				e, _, err := convertImageReader(bytes.NewReader(raw))
+				if err != nil {
+					continue
+				}
+				e.name = name
+				entries = append(entries, e)
+				st.Images++
 			}
 		}
 		entries = append(entries, &pakEntry{name: rel, kind: 0, data: data})

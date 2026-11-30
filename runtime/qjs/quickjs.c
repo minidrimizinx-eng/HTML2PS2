@@ -72,8 +72,8 @@
 #define CONFIG_ATOMICS
 #endif
 
-#if !defined(__EMSCRIPTEN__) && !defined(_EE)
-/* enable stack limitation */
+#if !defined(__EMSCRIPTEN__)
+/* enable stack limitation (no PS2 tambem: sem isto, recursao funda corrompe a memoria em silencio) */
 #define CONFIG_STACK_CHECK
 #endif
 

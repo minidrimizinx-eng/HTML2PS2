@@ -16,6 +16,16 @@
 #include "backend.h"
 #include "qjs/quickjs.h"
 #include "font.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_GIF
+#define STBI_ONLY_BMP
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_ASSERT(x) ((void)0)
+#include "stb_image.h"
 #include "prelude_js.h"     /* gerado a partir de prelude.js */
 
 /*------------------------------------------------------------------*/
@@ -352,11 +362,13 @@ static void replay(int id, const float *m, float alpha, const int *outer, int de
 static JSRuntime *rt;
 static JSContext *ctx;
 
+static char last_err[512];
 static void dump_error(JSContext *c){
     JSValue ex = JS_GetException(c);
     const char *s = JS_ToCString(c, ex);
     char buf[2048];
-    snprintf(buf, sizeof(buf), "%s", s ? s : "(erro desconhecido)");
+    if(JS_IsNull(ex) && s){ JS_FreeCString(c, s); s = NULL; }
+    snprintf(buf, sizeof(buf), "%s", s ? s : "(sem mensagem - provavelmente faltou memoria)");
     if(s) JS_FreeCString(c, s);
     if(JS_IsObject(ex)){
         JSValue st = JS_GetPropertyStr(c, ex, "stack");
@@ -366,6 +378,7 @@ static void dump_error(JSContext *c){
         }
         JS_FreeValue(c, st);
     }
+    snprintf(last_err, sizeof last_err, "%s", buf);
     /* entrega o erro para o prelude mostrar na tela */
     JSValue g = JS_GetGlobalObject(c);
     JSValue fn = JS_GetPropertyStr(c, g, "__h2p_error");
@@ -399,6 +412,26 @@ static void *typed_ptr(JSValueConst v, size_t *bytes){
 /*------------------------------------------------------------------*/
 FN(n_screen){ JSValue a = JS_NewArray(c); JS_SetPropertyUint32(c,a,0,JS_NewInt32(c,SW)); JS_SetPropertyUint32(c,a,1,JS_NewInt32(c,SH)); return a; }
 FN(n_now){ return JS_NewFloat64(c, be_now_ms()); }
+/* typed array/ArrayBuffer todo zerado? (buffers WebGL vazios nao gastam memoria) */
+FN(n_allZero){
+    size_t n = 0; const unsigned char *p = (const unsigned char*)typed_ptr(argv[0], &n);
+    if(!p){ JSValue ex = JS_GetException(c); JS_FreeValue(c, ex); size_t sz; p = JS_GetArrayBuffer(c, &sz, argv[0]); n = sz; if(!p){ ex = JS_GetException(c); JS_FreeValue(c, ex); return JS_FALSE; } }
+    size_t i = 0;
+    while(i < n && ((uintptr_t)(p + i) & 7)) if(p[i++]) return JS_FALSE;
+    for(; i + 8 <= n; i += 8) if(*(const uint64_t*)(p + i)) return JS_FALSE;
+    for(; i < n; i++) if(p[i]) return JS_FALSE;
+    return JS_TRUE;
+}
+/* memoria: [KB em uso pelo malloc, KB do heap reservado, KB do QuickJS] */
+FN(n_mem){
+    struct mallinfo mi = mallinfo();
+    JSMemoryUsage mu; JS_ComputeMemoryUsage(rt, &mu);
+    JSValue a = JS_NewArray(c);
+    JS_SetPropertyUint32(c, a, 0, JS_NewInt32(c, mi.uordblks / 1024));
+    JS_SetPropertyUint32(c, a, 1, JS_NewInt32(c, mi.arena / 1024));
+    JS_SetPropertyUint32(c, a, 2, JS_NewInt32(c, (int)(mu.malloc_size / 1024)));
+    return a;
+}
 FN(n_log){ const char *s = JS_ToCString(c, argv[0]); if(s){ be_log(s); be_log("\n"); JS_FreeCString(c, s); } return JS_UNDEFINED; }
 
 FN(n_manifest){
@@ -422,6 +455,62 @@ FN(n_readBin){
     PakEntry *e = pak_find(s); JS_FreeCString(c, s);
     if(!e || e->kind != 0) return JS_NULL;
     return JS_NewArrayBufferCopy(c, pak + e->off, e->size);
+}
+/* decodifica PNG/JPEG/GIF/BMP (bytes ou URI data:...;base64) e cria a textura -> [tex, w, h, opaco, r, g, b] */
+static int b64v(int ch){ if(ch >= 'A' && ch <= 'Z') return ch - 'A'; if(ch >= 'a' && ch <= 'z') return ch - 'a' + 26; if(ch >= '0' && ch <= '9') return ch - '0' + 52; if(ch == '+' || ch == '-') return 62; if(ch == '/' || ch == '_') return 63; return -1; }
+FN(n_imageData){
+    unsigned char *bytes = NULL; size_t nb = 0; int own = 0;
+    if(JS_IsString(argv[0])){
+        size_t sl; const char *s = JS_ToCStringLen(c, &sl, argv[0]); if(!s) return JS_NULL;
+        const char *comma = memchr(s, ',', sl);
+        if(!comma || !strstr(s, ";base64")){ JS_FreeCString(c, s); return JS_NULL; }
+        const char *p = comma + 1; size_t left = sl - (size_t)(p - s);
+        bytes = (unsigned char*)malloc(left * 3 / 4 + 4); own = 1;
+        if(!bytes){ JS_FreeCString(c, s); return JS_NULL; }
+        unsigned int acc = 0; int bits = 0;
+        for(size_t i = 0; i < left; i++){ int v = b64v((unsigned char)p[i]); if(v < 0) continue; acc = (acc << 6) | v; bits += 6; if(bits >= 8){ bits -= 8; bytes[nb++] = (unsigned char)(acc >> bits); } }
+        JS_FreeCString(c, s);
+    } else {
+        bytes = (unsigned char*)typed_ptr(argv[0], &nb);
+        if(!bytes){ JSValue ex = JS_GetException(c); JS_FreeValue(c, ex); size_t sz; bytes = JS_GetArrayBuffer(c, &sz, argv[0]); nb = sz; if(!bytes){ ex = JS_GetException(c); JS_FreeValue(c, ex); return JS_NULL; } }
+    }
+    int w = 0, h = 0, n = 0;
+    unsigned char *img = stbi_load_from_memory(bytes, (int)nb, &w, &h, &n, 4);
+    if(own) free(bytes);
+    if(!img || w <= 0 || h <= 0){ if(img) stbi_image_free(img); return JS_NULL; }
+    /* reduz se passar do limite da VRAM (igual ao compilador) */
+    int dw = w, dh = h; double sc = 1.0;
+    if(dw > 1024 || dh > 1024) sc = 1024.0 / (dw > dh ? dw : dh);
+    if((double)dw*sc*(double)dh*sc > 512.0*512.0) sc = sqrt(512.0*512.0 / ((double)dw*dh));
+    if(sc < 1){ dw = (int)(w*sc); dh = (int)(h*sc); if(dw < 1) dw = 1; if(dh < 1) dh = 1; }
+    int stride = (dw + 7) & ~7;
+    unsigned char *out = (unsigned char*)memalign(128, (size_t)stride*dh*4);
+    if(!out){ stbi_image_free(img); return JS_NULL; }
+    memset(out, 0, (size_t)stride*dh*4);
+    int opaque = 1; unsigned long long sr = 0, sg = 0, sb = 0, cnt = 0;
+    for(int y = 0; y < dh; y++){
+        int sy = (int)((long long)y * h / dh);
+        for(int x = 0; x < dw; x++){
+            int sx = (int)((long long)x * w / dw);
+            const unsigned char *q = img + ((size_t)sy*w + sx)*4; unsigned char *d = out + ((size_t)y*stride + x)*4;
+            d[0] = q[0]; d[1] = q[1]; d[2] = q[2]; d[3] = (unsigned char)((q[3] + 1) >> 1);
+            if(q[3] < 255) opaque = 0;
+            if(q[3] > 128){ sr += q[0]; sg += q[1]; sb += q[2]; cnt++; }
+        }
+    }
+    stbi_image_free(img);
+    int be = be_tex_new(dw, dh, stride, out);
+    if(be < 0){ free(out); return JS_NULL; }
+    int t = tex_add2(be, w, h, dw, dh, out, out, stride);
+    JSValue a = JS_NewArray(c);
+    JS_SetPropertyUint32(c,a,0,JS_NewInt32(c,t));
+    JS_SetPropertyUint32(c,a,1,JS_NewInt32(c,w));
+    JS_SetPropertyUint32(c,a,2,JS_NewInt32(c,h));
+    JS_SetPropertyUint32(c,a,3,JS_NewInt32(c,opaque));
+    JS_SetPropertyUint32(c,a,4,JS_NewInt32(c,cnt ? (int)(sr/cnt) : 0));
+    JS_SetPropertyUint32(c,a,5,JS_NewInt32(c,cnt ? (int)(sg/cnt) : 0));
+    JS_SetPropertyUint32(c,a,6,JS_NewInt32(c,cnt ? (int)(sb/cnt) : 0));
+    return a;
 }
 FN(n_image){
     const char *s = JS_ToCString(c, argv[0]); if(!s) return JS_NULL;
@@ -762,6 +851,7 @@ typedef struct { int used, nreg, ncode, prepN, vsN, fsN, ubase, un, pos, psz, co
 #define VB 16            /* vertices processados juntos (cada instrucao roda nas 16 faixas) */
 static GLProg glp[MAX_GLPROG];
 static int vm_tu[VB], vm_tp[VB], vm_disc[VB]; static float vm_ts[VB], vm_tt[VB];
+static float vm_texval = 1.0f; static int vm_norec = 0;   /* segunda passada: textura = 0, sem registrar */
 #ifdef _EE
 /* VU0 (modo macro): 16 faixas = 4 quadwords por instrucao, 4 operacoes independentes intercaladas */
 #define VU_LD3 "lqc2 $vf1, 0(%1)\n lqc2 $vf2, 16(%1)\n lqc2 $vf3, 32(%1)\n lqc2 $vf4, 48(%1)\n" \
@@ -848,7 +938,8 @@ static void vm_run(float *S, const int *c, int n){
     L_ROUND: L1(floorf(x + 0.5f))
     L_TPRED: { a = S + c[2]*VB; for(j = 0; j < VB; j++) vm_tp[j] = a[j] != 0; NEXT; }
     L_TEX: { OPS2 e = S + c[4]*VB;
-        for(j = 0; j < VB; j++){ if(vm_tp[j] && vm_tu[j] < 0){ vm_tu[j] = (int)a[j]; vm_ts[j] = b[j]; vm_tt[j] = e[j]; } d[j] = d[VB+j] = d[2*VB+j] = d[3*VB+j] = 1.0f; }
+        { float tv = vm_texval; int nr = vm_norec;
+          for(j = 0; j < VB; j++){ if(!nr && vm_tp[j] && vm_tu[j] < 0){ vm_tu[j] = (int)a[j]; vm_ts[j] = b[j]; vm_tt[j] = e[j]; } d[j] = d[VB+j] = d[2*VB+j] = d[3*VB+j] = tv; } }
         NEXT; }
     L_TEXV: { d = S + c[1]*VB; for(j = 0; j < VB; j++){ d[j] = d[VB+j] = d[2*VB+j] = 0; d[3*VB+j] = 1.0f; } NEXT; }
     L_DISC: { a = S + c[2]*VB; for(j = 0; j < VB; j++) if(a[j] != 0) vm_disc[j] = 1; NEXT; }
@@ -1021,6 +1112,21 @@ static void gl_batch(GLProg *g, GLAttr *at, int na, int base, int m){
     for(int j = 0; j < VB; j++){ vm_tu[j] = -1; vm_tp[j] = 1; vm_disc[j] = 0; }
     vm_run(S, g->code + (g->prepN + g->vsN)*5, g->fsN);
     const float *CR = S + g->col*VB, *CG = CR + VB, *CB = CG + VB, *CA = CB + VB, *PS = S + g->psz*VB;
+    /* a cor depende mesmo da textura? roda de novo com textura = 0 e compara */
+    int anyT = 0; for(int j = 0; j < m; j++) if(vm_tu[j] >= 0) anyT = 1;
+    if(anyT){
+        float c1[4][VB]; int d1[VB];
+        memcpy(c1, CR, sizeof(c1)); memcpy(d1, vm_disc, sizeof(d1));
+        vm_texval = 0.0f; vm_norec = 1;
+        vm_run(S, g->code + (g->prepN + g->vsN)*5, g->fsN);
+        vm_texval = 1.0f; vm_norec = 0;
+        for(int j = 0; j < m; j++) if(vm_tu[j] >= 0){
+            int same = 1;
+            for(int k = 0; k < 4; k++){ float df = c1[k][j] - CR[k*VB + j]; if(!(df < 1e-5f && df > -1e-5f)) same = 0; }
+            if(same) vm_tu[j] = -1;
+        }
+        memcpy((float*)CR, c1, sizeof(c1)); memcpy(vm_disc, d1, sizeof(d1));
+    }
     for(int j = 0; j < m; j++){
         float *o = glPV + (size_t)(base + j) * 13;
         o[0] = PX[j]; o[1] = PY[j]; o[2] = PZ[j]; o[3] = PW[j];
@@ -1233,6 +1339,9 @@ static const JSCFunctionListEntry n_funcs[] = {
     JS_CFUNC_DEF("now", 0, n_now),
     JS_CFUNC_DEF("log", 1, n_log),
     JS_CFUNC_DEF("manifest", 0, n_manifest),
+    JS_CFUNC_DEF("imageData", 1, n_imageData),
+    JS_CFUNC_DEF("mem", 0, n_mem),
+    JS_CFUNC_DEF("allZero", 1, n_allZero),
     JS_CFUNC_DEF("exists", 1, n_exists),
     JS_CFUNC_DEF("readText", 1, n_readText),
     JS_CFUNC_DEF("readBin", 1, n_readBin),
@@ -1293,16 +1402,22 @@ static JSModuleDef *mod_loader(JSContext *c, const char *name, void *opaque){
 /*------------------------------------------------------------------*/
 /* Tela de erro simples (antes do JS existir)                        */
 /*------------------------------------------------------------------*/
-static void fatal_screen(const char *msg){
-    be_log(msg); be_log("\n");
-    for(;;){ be_begin(120, 0, 0); be_end(); }
-}
+static void fatal_screen(const char *msg){ be_fatal(msg); }
 
 static JSValue frame_fn;
 static void js_init(void){
     rt = JS_NewRuntime();
-    JS_SetMaxStackSize(rt, 0);
+    /* pilha da thread principal: 6 MB no PS2 (link: _stack_size). O QuickJS gera
+       "RangeError: Maximum call stack size exceeded" antes de estourar */
+#ifdef _EE
+    JS_SetMaxStackSize(rt, 2560 * 1024);
+#else
+    JS_SetMaxStackSize(rt, 7 * 1024 * 1024);
+#endif
     JS_SetGCThreshold(rt, 2 * 1024 * 1024);
+    /* nao guarda o codigo-fonte de cada funcao (Function.toString): em bundles grandes
+       isso duplicava o .js varias vezes na memoria */
+    JS_SetStripInfo(rt, JS_STRIP_SOURCE);
     JS_SetModuleLoaderFunc(rt, NULL, mod_loader, NULL);
     ctx = JS_NewContext(rt);
     JSValue g = JS_GetGlobalObject(ctx);
@@ -1328,9 +1443,12 @@ static void js_teardown(void){
 int main(int argc, char **argv){
     be_init(&SW, &SH);
     be_log("[html2ps2] iniciando\n");
+    be_stage("lendo GAME.PAK"); be_log("lendo GAME.PAK do disco...\n");
 
+    be_busy(1);
     pak = be_load_pak(&pak_size, argc, argv);
-    if(!pak || !pak_parse()){ be_video(0); fatal_screen("[html2ps2] GAME.PAK nao encontrado ou invalido"); }
+    if(!pak || !pak_parse()) fatal_screen("GAME.PAK nao encontrado ou invalido. Recompile o jogo e grave a ISO de novo.");
+    { char b[96]; snprintf(b, sizeof b, "GAME.PAK: %u KB, %d arquivos\n", (unsigned)(pak_size / 1024), nents); be_log(b); }
     {   /* jogos WebGL ganham o Z-buffer do GS */
         PakEntry *e = pak_find("__h2p_manifest.json");
         int z = 0;
@@ -1338,12 +1456,25 @@ int main(int argc, char **argv){
         be_video(z);
     }
 
+    be_stage("iniciando o JavaScript"); be_log("iniciando o JavaScript (pode demorar em jogos grandes)...\n");
     js_init();
+    be_busy(0);
+    be_stage("rodando o jogo"); be_log("rodando o jogo\n");
+    int bad_frames = 0;
     for(;;){
         JSValue g = JS_GetGlobalObject(ctx);
         JSValue fr = JS_Call(ctx, frame_fn, g, 0, NULL);
         JS_FreeValue(ctx, g);
-        if(JS_IsException(fr)) dump_error(ctx);
+        if(JS_IsException(fr)){
+            /* o quadro inteiro falhou (nem o aviso de erro conseguiu ser desenhado) */
+            dump_error(ctx);
+            if(++bad_frames >= 60){
+                char m[700];
+                snprintf(m, sizeof m, "O jogo falha em todos os quadros:\n  %.400s", last_err);
+                fatal_screen(m);
+            }
+        }
+        else bad_frames = 0;
         JS_FreeValue(ctx, fr);
         /* promessas (then/async/await) */
         for(;;){
@@ -1351,7 +1482,13 @@ int main(int argc, char **argv){
             int e = JS_ExecutePendingJob(rt, &c2);
             if(e <= 0){ if(e < 0) dump_error(c2); break; }
         }
-        if(reload_flag){ reload_flag = 0; be_log("[html2ps2] reiniciando o jogo\n"); js_teardown(); js_init(); }
+#ifdef H2P_CRASHTEST
+        { static int nf = 0; if(++nf == 200){ be_log("teste: provocando excecao\n"); *(volatile int*)(H2P_CRASHTEST) = 0; } }
+#endif
+#ifdef H2P_HANGTEST
+        { static int nf = 0; if(++nf == 200){ be_log("teste: laco infinito\n"); for(volatile int k = 1; k;); } }
+#endif
+        if(reload_flag){ reload_flag = 0; be_log("[html2ps2] reiniciando o jogo\n"); be_busy(1); js_teardown(); js_init(); be_busy(0); }
     }
     return 0;
 }

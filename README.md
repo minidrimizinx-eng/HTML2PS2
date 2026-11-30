@@ -71,13 +71,35 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"]
 ```
 
 `fps`: use `true` para mostrar o FPS, ou `"detalhe"` para ver também quanto tempo cada parte leva
-(entrada, jogo, dom, desenho, gpu e webgl, em ms). Isso ajuda a achar o que deixa o jogo lento.
+(entrada, jogo, dom, desenho, gpu e webgl, em ms), a memória usada e as últimas mensagens do
+`console` na parte de baixo da tela. Isso ajuda a achar o que deixa o jogo lento ou o que deu errado.
 
 `tela` aceita `auto`, `original`, `canvas` ou `preencher`.
 
 `teclado`: com `"auto"` (o padrão), se o jogo ler o controle sozinho pela Gamepad API,
 os botões do PS2 deixam de simular o teclado, para nenhum comando sair duplicado.
 Use `true` para sempre simular o teclado, ou `false` para nunca simular.
+
+## Se algo der errado (v1.2.1)
+
+O PS2 nunca mais fica com a tela preta sem explicação:
+
+* **Ao ligar**, uma tela de texto mostra o progresso (lendo o GAME.PAK, iniciando o JavaScript...).
+* **Erro fatal**: aparece a mensagem e as últimas linhas do log.
+* **Travamento da CPU** (ponteiro inválido etc.): tela azul com o endereço e as últimas mensagens.
+* **Jogo parado** (laço infinito, 20 s sem desenhar): tela avisando em que etapa parou.
+
+Tire uma foto dessa tela para reportar o problema.
+
+## Novidades da v1.2.1
+
+* Corrigida a **tela preta** em jogos feitos com PixiJS, Phaser e outros engines:
+  * o QuickJS era compilado de um jeito que quebrava `for...of`, `[...texto]` e `Array.from(texto)` no PS2;
+  * a pilha do JavaScript estourava em silêncio.
+* Muito menos memória gasta em WebGL: texturas vazias e buffers grandes só ocupam RAM quando o jogo os usa.
+* Imagens `data:image/...;base64` e as texturas internas do Phaser agora funcionam (PNG, JPEG, GIF e BMP, decodificados no PS2).
+* `Intl` básico (NumberFormat, DateTimeFormat, Collator, PluralRules), que o PixiJS exige.
+* Testado no PS2 (emulador Play!): **three.js, PixiJS 7 e Phaser 3.80** rodando.
 
 ## Limites
 
