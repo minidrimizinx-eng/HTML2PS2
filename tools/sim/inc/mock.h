@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
-typedef struct { int Width, Height, Mode, ZBuffering, DoubleBuffering, PrimAlphaEnable, PSM; } GSGLOBAL;
+typedef struct { int Width, Height, Mode, ZBuffering, DoubleBuffering, PrimAlphaEnable, PSM; u64 PrimAlpha; } GSGLOBAL;
 typedef struct { int Width, Height, PSM, Filter, TBW; u32 *Mem; u32 Vram; } GSTEXTURE;
 typedef struct { struct { int r,g,b,a; float q; } rgbaq; struct { float s,t; } stq; struct { float x,y; } xyz2; } GSPRIMSTQPOINT;
 #define GS_PSM_CT32 0
@@ -26,7 +26,10 @@ static inline int dmaKit_init(u32 a,u32 b,u32 c,u32 d,u32 e,u16 f){return 0;}
 static inline int dmaKit_chan_init(u32 c){return 0;}
 static inline void *memalign(size_t a,size_t n){ void*p=0; posix_memalign(&p,a,n); return p; }
 GSGLOBAL *gsKit_init_global(void);
-static inline void gsKit_init_screen(GSGLOBAL*g){}
+/* igual ao gsKit real: init_screen grava GS_BLEND_BACK2FRONT (0x01) no registrador ALPHA */
+static inline void gsKit_init_screen(GSGLOBAL*g){ g->PrimAlpha = 0x01; }
+#define GS_SETREG_ALPHA(A,B,C,D,FIX) ((u64)(A)|((u64)(B)<<2)|((u64)(C)<<4)|((u64)(D)<<6)|((u64)(FIX)<<32))
+static inline void gsKit_set_primalpha(GSGLOBAL*g,u64 a,int pabe){ g->PrimAlpha = a; }
 static inline void gsKit_set_clamp(GSGLOBAL*g,int m){}
 static inline void gsKit_mode_switch(GSGLOBAL*g,int m){}
 static inline u32 gsKit_vram_alloc(GSGLOBAL*g,u32 s,int t){ static u32 v=0; u32 r=v; v+=s; return r; }

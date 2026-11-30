@@ -5,15 +5,22 @@
 #define W 640
 #define H 448
 static float fb[H][W][3];
-static GSGLOBAL G = {640,448,2,0,1,1,0};
+static GSGLOBAL G = {640,448,2,0,1,1,0,0x01};
 static int fno = 0;
 GSGLOBAL *gsKit_init_global(void){ return &G; }
 
+/* Blend do GS: Cor = (A - B) * C / 128 + D, decodificado do registrador ALPHA */
 static void blend(int x,int y,float r,float g,float b,float a){
     if(x<0||x>=W||y<0||y>=H) return;
     if(a>255) a=255;
-    float k=a/128.0f; float *d=fb[y][x];
-    d[0]=fminf(255,fmaxf(0,(r-d[0])*k+d[0])); d[1]=fminf(255,fmaxf(0,(g-d[1])*k+d[1])); d[2]=fminf(255,fmaxf(0,(b-d[2])*k+d[2]));
+    float *d=fb[y][x], src[3]={r,g,b};
+    if(!G.PrimAlphaEnable){ d[0]=fminf(255,r); d[1]=fminf(255,g); d[2]=fminf(255,b); return; }
+    u64 R=G.PrimAlpha; int A=R&3, B=(R>>2)&3, C=(R>>4)&3, D=(R>>6)&3; float FIX=(float)((R>>32)&0xFF);
+    float k = (C==0? a : C==1? 128.0f : FIX)/128.0f;   /* Ad: framebuffer sem alpha -> 1.0 */
+    for(int i=0;i<3;i++){
+        float va = A==0?src[i]:A==1?d[i]:0, vb = B==0?src[i]:B==1?d[i]:0, vd = D==0?src[i]:D==1?d[i]:0;
+        float o=(va-vb)*k+vd; d[i]=fminf(255,fmaxf(0,o));
+    }
 }
 static void texel(GSTEXTURE*t,int x,int y,float*o){
     x=((x%t->Width)+t->Width)%t->Width; y=((y%t->Height)+t->Height)%t->Height;
@@ -25,7 +32,7 @@ static void sample(GSTEXTURE*t,float u,float v,float*o){ /* u,v em texels */
     texel(t,x,y,a); texel(t,x+1,y,b); texel(t,x,y+1,c); texel(t,x+1,y+1,d);
     for(int i=0;i<4;i++) o[i]=(a[i]*(1-fx)+b[i]*fx)*(1-fy)+(c[i]*(1-fx)+d[i]*fx)*fy;
 }
-void gsKit_clear(GSGLOBAL*g,u64 c){ for(int y=0;y<H;y++)for(int x=0;x<W;x++){fb[y][x][0]=c&255;fb[y][x][1]=(c>>8)&255;fb[y][x][2]=(c>>16)&255;} }
+void gsKit_clear(GSGLOBAL*g,u64 c){ for(int y=0;y<H;y++)for(int x=0;x<W;x++) blend(x,y,c&255,(c>>8)&255,(c>>16)&255,(c>>24)&255); }
 void gsKit_prim_sprite(GSGLOBAL*g,float x1,float y1,float x2,float y2,int z,u64 c){
     for(int y=(int)ceilf(y1);y<(int)ceilf(y2);y++)for(int x=(int)ceilf(x1);x<(int)ceilf(x2);x++)
         blend(x,y,c&255,(c>>8)&255,(c>>16)&255,(c>>24)&255);

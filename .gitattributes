@@ -1,5 +1,5 @@
-*.bat text eol=crlf
-*.ps1 text eol=crlf
+*.bat -text
+*.ps1 -text
 *.sh text eol=lf
 *.iso binary
 *.ELF binary

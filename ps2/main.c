@@ -45,6 +45,10 @@
 #define EYE_H   2.4f
 #define SKY_REP 4.0f            /* repeticoes do ceu em 360 graus */
 #define OPAQUE  0x80            /* no GS 0x80 = 1.0 */
+/* Blend padrao: Cor = (Cs - Cd) * As + Cd  (As = 0x80 -> opaco, 0 -> invisivel).
+ * O gsKit_init_screen grava GS_BLEND_BACK2FRONT (0x01) = (Cd - Cs)*As + Cs, que e
+ * o INVERSO (0x80 vira transparente -> tela preta). Por isso regravamos sempre. */
+#define BLEND_NORMAL GS_SETREG_ALPHA(0, 1, 0, 1, 0)
 
 /* cor da neblina/horizonte */
 #define HZ_R 176
@@ -840,6 +844,7 @@ static void draw_crosshair(void){
 
 static void render(void){
     update_camera_basis();
+    gsKit_set_primalpha(g, BLEND_NORMAL, 0);
     gsKit_clear(g, GS_SETREG_RGBAQ(HZ_R, HZ_G, HZ_B, 0x80, 0));
     draw_sky();
     draw_ground();
@@ -871,6 +876,7 @@ int main(int argc, char *argv[])
     gsKit_init_screen(g);
     gsKit_set_clamp(g, GS_CMODE_REPEAT);
     gsKit_mode_switch(g, GS_ONESHOT);
+    gsKit_set_primalpha(g, BLEND_NORMAL, 0);
 
     SW = (float)g->Width; SH = (float)g->Height;
     FOCAL = (SH*0.5f) / tanf(FOV_V*0.5f);
