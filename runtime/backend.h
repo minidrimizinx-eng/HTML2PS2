@@ -1,0 +1,37 @@
+/* backend.h - interface entre o runtime e o "hardware" (PS2 real ou simulador de PC) */
+#ifndef H2P_BACKEND_H
+#define H2P_BACKEND_H
+#include <stddef.h>
+
+/* inicializa video/controle; devolve o tamanho da tela */
+void   be_init(int *w, int *h);
+/* comeca um quadro limpando a tela com a cor (0..255) */
+void   be_begin(int r, int g, int b);
+/* termina o quadro: envia tudo para a GPU e espera o vsync */
+void   be_end(void);
+
+/* triangulo com cor por vertice. xy[6], rgba[12] (0..255) */
+void   be_tri(const float *xy, const unsigned char *rgba);
+/* quad texturizado: xy[8] = TL,TR,BR,BL ; uv[4] = u0,v0,u1,v1 em pixels da textura
+   flags: 1 = filtro suave (linear), 2 = repetir (pattern) */
+void   be_texquad(int tex, const float *xy, const float *uv, const unsigned char *rgba, int flags);
+/* recorte (scissor) em pixels de tela, inclusivo */
+void   be_scissor(int x0, int y0, int x1, int y1);
+
+/* textura RGBA (alpha 0..128, padrao do GS). pixels alinhados em 128 bytes, stride em pixels.
+   O backend NAO copia: o buffer precisa continuar vivo. */
+int    be_tex_new(int w, int h, int stride, void *pixels);
+void   be_tex_free(int id);
+
+/* controle: devolve 1 se conectado. botoes = mascara ativa-alta (bits do libpad do PS2) */
+int    be_pad(int port, int *buttons, int *lx, int *ly, int *rx, int *ry);
+double be_now_ms(void);
+void   be_log(const char *s);
+
+/* carrega o GAME.PAK inteiro (buffer alinhado em 128). NULL se nao achar */
+unsigned char *be_load_pak(size_t *size, int argc, char **argv);
+
+/* salvamento (localStorage) */
+int    be_save(const char *key, const char *data, size_t len);
+char  *be_load(const char *key, size_t *len);   /* malloc; NULL se nao existir */
+#endif

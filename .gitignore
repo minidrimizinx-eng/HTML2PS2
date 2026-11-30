@@ -1,0 +1,8 @@
+build/
+dist/
+shots/
+tests/
+*.pak
+*.iso
+runtime/prelude.js
+runtime/prelude_js.h

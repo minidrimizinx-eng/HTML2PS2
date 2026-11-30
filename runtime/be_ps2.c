@@ -1,0 +1,222 @@
+/* be_ps2.c - backend do PlayStation 2 (gsKit + libpad + libcdvd) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <malloc.h>
+#include <kernel.h>
+#include <sifrpc.h>
+#include <loadfile.h>
+#include <libpad.h>
+#include <libcdvd.h>
+#include <sys/stat.h>
+#include <gsKit.h>
+#include <gsInline.h>
+#include <dmaKit.h>
+#include "backend.h"
+
+static GSGLOBAL *gs;
+#define BLEND_NORMAL GS_SETREG_ALPHA(0, 1, 0, 1, 0)
+static int skip_draw = 0;
+
+/* ---------------- video ---------------- */
+void be_init(int *w, int *h){
+    SifInitRpc(0);
+    gs = gsKit_init_global();
+    gs->Mode = GS_MODE_NTSC;
+    gs->Interlace = GS_INTERLACED;
+    gs->Field = GS_FIELD;
+    gs->Width = 640;
+    gs->Height = 448;
+    gs->PSM = GS_PSM_CT32;
+    gs->PSMZ = GS_PSMZ_16S;
+    gs->ZBuffering = GS_SETTING_OFF;
+    gs->DoubleBuffering = GS_SETTING_ON;
+    gs->PrimAlphaEnable = GS_SETTING_ON;
+    gs->Dithering = GS_SETTING_OFF;
+    dmaKit_init(D_CTRL_RELE_OFF, D_CTRL_MFD_OFF, D_CTRL_STS_UNSPEC, D_CTRL_STD_OFF, D_CTRL_RCYC_8, 1 << DMA_CHANNEL_GIF);
+    dmaKit_chan_init(DMA_CHANNEL_GIF);
+    gsKit_init_screen(gs);
+    gsKit_TexManager_init(gs);
+    gsKit_mode_switch(gs, GS_ONESHOT);
+    gsKit_set_test(gs, GS_ZTEST_OFF);
+    gsKit_set_test(gs, GS_ATEST_OFF);
+    gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+    gsKit_set_clamp(gs, GS_CMODE_CLAMP);
+    *w = 640; *h = 448;
+
+    /* controles */
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    SifLoadModule("rom0:PADMAN", 0, NULL);
+    SifLoadModule("rom0:MCMAN", 0, NULL);
+    SifLoadModule("rom0:MCSERV", 0, NULL);
+    padInit(0);
+}
+
+void be_begin(int r, int g, int b){
+    gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+    gsKit_set_scissor(gs, GS_SCISSOR_RESET);
+    skip_draw = 0;
+    gsKit_clear(gs, GS_SETREG_RGBAQ(r, g, b, 0x80, 0x00));
+    gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+}
+void be_end(void){
+    gsKit_queue_exec(gs);
+    gsKit_sync_flip(gs);
+    gsKit_TexManager_nextFrame(gs);
+}
+void be_scissor(int x0, int y0, int x1, int y1){
+    if(x1 < x0 || y1 < y0){ skip_draw = 1; return; }
+    skip_draw = 0;
+    if(x0 < 0) x0 = 0;
+    if(y0 < 0) y0 = 0;
+    if(x1 > 639) x1 = 639;
+    if(y1 > 447) y1 = 447;
+    if(x1 < x0 || y1 < y0){ skip_draw = 1; return; }
+    gsKit_set_scissor(gs, GS_SETREG_SCISSOR(x0, x1, y0, y1));
+}
+static inline int bad(float v){ return !(v > -1500.0f && v < 2100.0f); }
+static inline u64 col(const unsigned char *c){ return GS_SETREG_RGBAQ(c[0], c[1], c[2], (c[3] + 1) >> 1, 0x00); }
+void be_tri(const float *xy, const unsigned char *c){
+    if(skip_draw) return;
+    if(bad(xy[0])||bad(xy[1])||bad(xy[2])||bad(xy[3])||bad(xy[4])||bad(xy[5])) return;
+    gsKit_prim_triangle_gouraud_3d(gs, xy[0], xy[1], 0, xy[2], xy[3], 0, xy[4], xy[5], 0, col(c), col(c+4), col(c+8));
+}
+
+/* ---------------- texturas ---------------- */
+typedef struct { GSTEXTURE t; int used, w, h; } PTex;
+#define MAXT 4096
+static PTex tex[MAXT];
+int be_tex_new(int w, int h, int stride, void *pixels){
+    for(int i=0;i<MAXT;i++) if(!tex[i].used){
+        memset(&tex[i], 0, sizeof(PTex));
+        tex[i].used = 1; tex[i].w = w; tex[i].h = h;
+        tex[i].t.Width = stride; tex[i].t.Height = h;
+        tex[i].t.PSM = GS_PSM_CT32;
+        tex[i].t.Mem = (u32*)pixels;
+        tex[i].t.Filter = GS_FILTER_NEAREST;
+        tex[i].t.Vram = 0;
+        return i;
+    }
+    return -1;
+}
+void be_tex_free(int id){
+    if(id < 0 || id >= MAXT || !tex[id].used) return;
+    gsKit_TexManager_free(gs, &tex[id].t);
+    tex[id].used = 0;
+}
+static void clamp_region(int w, int h){
+    u64 *p = gsKit_heap_alloc(gs, 1, 16, GIF_AD);
+    p[0] = GIF_TAG_AD(1);
+    p[1] = GIF_AD;
+    p[2] = GS_SETREG_CLAMP(2, 2, 0, w - 1, 0, h - 1);   /* REGION_CLAMP: nunca le fora da imagem */
+    p[3] = GS_CLAMP_1 + gs->PrimContext;
+}
+void be_texquad(int id, const float *xy, const float *uv, const unsigned char *rgba, int flags){
+    if(skip_draw || id < 0 || id >= MAXT || !tex[id].used) return;
+    for(int i=0;i<8;i++) if(bad(xy[i])) return;
+    PTex *t = &tex[id];
+    t->t.Filter = (flags & 1) ? GS_FILTER_LINEAR : GS_FILTER_NEAREST;
+    gsKit_TexManager_bind(gs, &t->t);
+    clamp_region(t->w, t->h);
+    u64 c = GS_SETREG_RGBAQ((rgba[0] + 1) >> 1, (rgba[1] + 1) >> 1, (rgba[2] + 1) >> 1, (rgba[3] + 1) >> 1, 0x00);
+    /* gsKit quad: ordem em "Z" (TL, TR, BL, BR) */
+    gsKit_prim_quad_texture_3d(gs, &t->t,
+        xy[0], xy[1], 0, uv[0], uv[1],
+        xy[2], xy[3], 0, uv[2], uv[1],
+        xy[6], xy[7], 0, uv[0], uv[3],
+        xy[4], xy[5], 0, uv[2], uv[3], c);
+}
+
+/* ---------------- controle ---------------- */
+static char padBuf[2][256] __attribute__((aligned(64)));
+static int padOpen[2] = {0, 0}, padAnalogTried[2] = {0, 0};
+int be_pad(int port, int *b, int *lx, int *ly, int *rx, int *ry){
+    *b = 0; *lx = *ly = *rx = *ry = 128;
+    if(port > 1) return 0;
+    if(!padOpen[port]){ if(padPortOpen(port, 0, padBuf[port]) == 0) return 0; padOpen[port] = 1; }
+    int st = padGetState(port, 0);
+    if(st != PAD_STATE_STABLE && st != PAD_STATE_FINDCTP1) return 0;
+    if(!padAnalogTried[port] && st == PAD_STATE_STABLE){
+        padAnalogTried[port] = 1;
+        if(padInfoMode(port, 0, PAD_MODETABLE, -1) > 1) padSetMainMode(port, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK);
+    }
+    struct padButtonStatus s;
+    if(padRead(port, 0, &s) == 0) return 1;
+    *b = (s.btns ^ 0xffff) & 0xffff;
+    if(padInfoMode(port, 0, PAD_MODECURID, 0) == PAD_TYPE_DUALSHOCK){
+        *lx = s.ljoy_h; *ly = s.ljoy_v; *rx = s.rjoy_h; *ry = s.rjoy_v;
+    }
+    return 1;
+}
+
+double be_now_ms(void){ return (double)clock() * 1000.0 / (double)CLOCKS_PER_SEC; }
+void be_log(const char *s){ printf("%s", s); }
+
+/* ---------------- GAME.PAK ---------------- */
+static unsigned char *read_cd(size_t *size){
+    sceCdInit(SCECdINoD);
+    sceCdDiskReady(0);
+    sceCdlFILE f;
+    if(!sceCdSearchFile(&f, "\\GAME.PAK;1")) return NULL;
+    size_t n = f.size, secs = (n + 2047) / 2048;
+    unsigned char *p = (unsigned char*)memalign(128, secs * 2048);
+    if(!p) return NULL;
+    sceCdRMode mode; mode.trycount = 0; mode.spindlctrl = SCECdSpinNom; mode.datapattern = SCECdSecS2048;
+    size_t done = 0;
+    while(done < secs){
+        size_t c = secs - done; if(c > 256) c = 256;
+        int ok = 0;
+        for(int tries = 0; tries < 5 && !ok; tries++){
+            if(sceCdRead(f.lsn + done, c, p + done * 2048, &mode)){ sceCdSync(0); ok = sceCdGetError() == SCECdErNO; }
+        }
+        if(!ok){ free(p); return NULL; }
+        done += c;
+    }
+    *size = n;
+    return p;
+}
+static unsigned char *read_file(const char *fn, size_t *size){
+    FILE *f = fopen(fn, "rb"); if(!f) return NULL;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    if(n <= 0){ fclose(f); return NULL; }
+    unsigned char *p = (unsigned char*)memalign(128, (n + 127) & ~127);
+    if(!p || fread(p, 1, n, f) != (size_t)n){ fclose(f); free(p); return NULL; }
+    fclose(f); *size = n; return p;
+}
+unsigned char *be_load_pak(size_t *size, int argc, char **argv){
+    unsigned char *p = NULL;
+    const char *self = argc > 0 && argv[0] ? argv[0] : "";
+    if(strncmp(self, "cdrom", 5) == 0 || !*self){ p = read_cd(size); if(p) return p; }
+    /* rodando de outro lugar (USB/HD/host): GAME.PAK na mesma pasta do ELF */
+    char path[512];
+    strncpy(path, self, sizeof(path) - 16); path[sizeof(path) - 16] = 0;
+    char *slash = strrchr(path, '/'); char *bs = strrchr(path, '\\'); char *colon = strrchr(path, ':');
+    if(bs > slash) slash = bs;
+    if(!slash) slash = colon;
+    if(slash){ strcpy(slash + 1, "GAME.PAK"); p = read_file(path, size); if(p) return p; }
+    p = read_file("cdrom0:\\GAME.PAK;1", size); if(p) return p;
+    return read_cd(size);
+}
+
+/* ---------------- cartao de memoria ---------------- */
+static void mc_path(char *out, size_t n, const char *key){
+    snprintf(out, n, "mc0:/HTML2PS2/%.24s.JSN", key);
+}
+int be_save(const char *key, const char *data, size_t len){
+    char p[128];
+    mkdir("mc0:/HTML2PS2", 0777);
+    mc_path(p, sizeof(p), key);
+    FILE *f = fopen(p, "wb"); if(!f) return 0;
+    size_t w = fwrite(data, 1, len, f); fclose(f);
+    return w == len;
+}
+char *be_load(const char *key, size_t *len){
+    char p[128]; mc_path(p, sizeof(p), key);
+    FILE *f = fopen(p, "rb"); if(!f) return NULL;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    if(n < 0 || n > 4 * 1024 * 1024){ fclose(f); return NULL; }
+    char *d = (char*)malloc(n + 1); if(!d){ fclose(f); return NULL; }
+    if(fread(d, 1, n, f) != (size_t)n){ fclose(f); free(d); return NULL; }
+    fclose(f); d[n] = 0; *len = n; return d;
+}

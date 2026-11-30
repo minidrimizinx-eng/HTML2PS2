@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<title>Teste DOM</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="hud"><span class="label">Vidas:</span> <b id="lives">3</b> &nbsp; Pontos: <span id="pts">0</span></div>
+  <div id="game">
+    <div id="player"></div>
+    <div class="enemy" style="left:400px; top:120px"></div>
+    <div class="enemy" style="left:200px; top:260px"></div>
+  </div>
+  <div id="menu">
+    <h1>Meu Jogo DOM</h1>
+    <p>Use as setas para mover. Clique no botão!</p>
+    <div class="row"><button id="play">Jogar</button><button class="sec">Opções</button></div>
+  </div>
+  <script>
+    var p = document.getElementById('player'), px = 50, py = 50, pts = 0;
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight') px += 10; if (e.key === 'ArrowLeft') px -= 10; if (e.key === 'ArrowUp') py -= 10;
+      if (e.key === 'ArrowDown') py += 10;
+      p.style.left = px + 'px'; p.style.top = py + 'px';
+    });
+    document.getElementById('play').onclick = function () {
+      document.getElementById('menu').classList.add('hidden');
+      pts += 10; document.getElementById('pts').textContent = pts;
+    };
+    setInterval(function(){ pts++; document.getElementById('pts').textContent = pts; }, 1000);
+  </script>
+</body>
+</html>

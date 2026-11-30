@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: Arial, sans-serif; background: linear-gradient(#123, #345); color: #eee; }
+#hud { position: absolute; top: 8px; left: 12px; font-size: 20px; color: #ffd; }
+#hud .label { color: #f88; }
+#game { position: absolute; left: 20px; top: 44px; width: 600px; height: 380px; border: 3px solid #8cf; border-radius: 12px; overflow: hidden; background: rgba(0,0,0,0.3); }
+#player { position: absolute; left: 50px; top: 50px; width: 40px; height: 40px; background: #4f4; border-radius: 50%; box-shadow: 0 0 10px #4f4; }
+.enemy { position: absolute; width: 36px; height: 36px; background: #f44; transform: rotate(45deg); }
+#menu { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; padding: 20px; background: rgba(20,20,40,0.92); border: 2px solid #fc0; border-radius: 16px; text-align: center; display: flex; flex-direction: column; align-items: center; }
+#menu h1 { margin: 0 0 8px; color: #fc0; font-size: 34px; text-shadow: 2px 2px 0 #a50; }
+#menu p { margin: 0 0 16px; font-size: 15px; }
+.row { display: flex; gap: 16px; }
+button { font-size: 20px; padding: 8px 20px; background: #fc0; color: #222; border: none; border-radius: 8px; }
+button.sec { background: #555; color: #fff; }
+button:hover { background: #fff; }
+.hidden { display: none; }
