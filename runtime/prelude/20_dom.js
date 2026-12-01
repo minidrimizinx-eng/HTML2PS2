@@ -531,55 +531,7 @@ G.Image = function (w, h) {
 };
 G.Image.prototype = HTMLImageElement.prototype;
 
-/* <audio>: o PS2 roda sem som nesta versao - objeto falso que nao quebra o jogo */
-var __audioWarned = false;
-function __audioStub(el) {
-  if (!__audioWarned) { __audioWarned = true; console.warn('audio ainda nao e suportado no PS2 (o jogo roda sem som)'); }
-}
-var HTMLAudioElement = __defElem('HTMLAudioElement', ['audio'], {
-  play: function () { __audioStub(this); this.paused = false; var s = this; setTimeout(function () { s.dispatchEvent(new Event('play')); }, 0); return Promise.resolve(); },
-  pause: function () { this.paused = true; }, load: function () {}, canPlayType: function () { return 'maybe'; },
-  get src() { return this._attrs.src || ''; }, set src(v) { this._attrs.src = String(v); var s = this; setTimeout(function () { s.dispatchEvent(new Event('canplaythrough')); s.dispatchEvent(new Event('loadeddata')); }, 0); },
-  paused: true, volume: 1, muted: false, loop: false, currentTime: 0, duration: 1, playbackRate: 1, readyState: 4, autoplay: false, preload: 'auto', ended: false,
-  cloneNode: function () { var a = new Audio(this.src); a.volume = this.volume; return a; },
-  fastSeek: function () {}
-});
-G.Audio = function (src) { var a = document.createElement('audio'); if (src) a.src = src; return a; };
-G.Audio.prototype = HTMLAudioElement.prototype;
-G.HTMLMediaElement = HTMLAudioElement;
-
-/* Web Audio falso */
-function __AP(v) { return { value: v, defaultValue: v, setValueAtTime: function (x) { this.value = x; return this; }, linearRampToValueAtTime: function (x) { this.value = x; return this; }, exponentialRampToValueAtTime: function (x) { this.value = x; return this; }, setTargetAtTime: function (x) { this.value = x; return this; }, cancelScheduledValues: function () { return this; }, setValueCurveAtTime: function () { return this; }, cancelAndHoldAtTime: function () { return this; } }; }
-function __AN(extra) {
-  var n = { connect: function (d) { return d; }, disconnect: function () {}, start: function () { __audioStub(); }, stop: function () {}, addEventListener: function () {}, removeEventListener: function () {}, onended: null, numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2 };
-  for (var k in extra) n[k] = extra[k];
-  return n;
-}
-function AudioContext() {
-  this.currentTime = 0; this.sampleRate = 44100; this.state = 'running'; this.destination = __AN({}); this.listener = __AN({ setPosition: function () {}, setOrientation: function () {} });
-  var self = this; this._t = setInterval(function () { self.currentTime = performance.now() / 1000; }, 16);
-}
-AudioContext.prototype = {
-  createGain: function () { return __AN({ gain: __AP(1) }); },
-  createOscillator: function () { return __AN({ frequency: __AP(440), detune: __AP(0), type: 'sine', setPeriodicWave: function () {} }); },
-  createBufferSource: function () { return __AN({ buffer: null, loop: false, playbackRate: __AP(1), detune: __AP(0), loopStart: 0, loopEnd: 0 }); },
-  createBiquadFilter: function () { return __AN({ frequency: __AP(350), Q: __AP(1), gain: __AP(0), type: 'lowpass' }); },
-  createDynamicsCompressor: function () { return __AN({ threshold: __AP(-24), knee: __AP(30), ratio: __AP(12), attack: __AP(0.003), release: __AP(0.25) }); },
-  createStereoPanner: function () { return __AN({ pan: __AP(0) }); },
-  createPanner: function () { return __AN({ setPosition: function () {}, positionX: __AP(0), positionY: __AP(0), positionZ: __AP(0) }); },
-  createDelay: function () { return __AN({ delayTime: __AP(0) }); },
-  createConvolver: function () { return __AN({ buffer: null }); },
-  createWaveShaper: function () { return __AN({ curve: null }); },
-  createAnalyser: function () { return __AN({ fftSize: 2048, frequencyBinCount: 1024, getByteFrequencyData: function () {}, getFloatFrequencyData: function () {}, getByteTimeDomainData: function () {} }); },
-  createMediaElementSource: function () { return __AN({}); },
-  createPeriodicWave: function () { return {}; },
-  createBuffer: function (ch, len, rate) { var d = []; for (var i = 0; i < ch; i++) d.push(new Float32Array(len)); return { numberOfChannels: ch, length: len, sampleRate: rate, duration: len / rate, getChannelData: function (i) { return d[i]; }, copyToChannel: function () {} }; },
-  decodeAudioData: function (buf, ok) { var b = this.createBuffer(2, 1, 44100); if (ok) setTimeout(function () { ok(b); }, 0); return Promise.resolve(b); },
-  resume: function () { this.state = 'running'; return Promise.resolve(); }, suspend: function () { return Promise.resolve(); }, close: function () { return Promise.resolve(); },
-  addEventListener: function () {}, removeEventListener: function () {}
-};
-G.AudioContext = G.webkitAudioContext = AudioContext;
-G.OfflineAudioContext = AudioContext;
+/* <audio> e Web Audio: ver 22_audio.js */
 
 /* ---------- Document ---------- */
 function Document() { __initNode(this, 9); }
@@ -705,13 +657,31 @@ G.fetch = function (url) {
   return Promise.resolve(new Response(true, p));
 };
 G.URL = G.URL || function (u, b) { this.href = String(u); this.pathname = this.href; this.searchParams = new G.URLSearchParams(''); this.toString = function () { return this.href; }; };
-G.URL.createObjectURL = function (b) { return b && b._path ? b._path : 'blob:none'; };
-G.URL.revokeObjectURL = function () {};
+var __blobs = {}, __blobN = 0;
+G.URL.createObjectURL = function (b) { if (b && b._path) return b._path; var u = 'blob:h2p/' + (++__blobN); __blobs[u] = b; return u; };
+G.URL.revokeObjectURL = function (u) { delete __blobs[u]; };
 G.URLSearchParams = G.URLSearchParams || function (s) {
   var m = {}; String(s || '').replace(/^\?/, '').split('&').forEach(function (kv) { if (!kv) return; var p = kv.split('='); m[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ''); });
   this.get = function (k) { return m[k] !== undefined ? m[k] : null; }; this.has = function (k) { return m[k] !== undefined; }; this.set = function (k, v) { m[k] = String(v); }; this.toString = function () { return Object.keys(m).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(m[k]); }).join('&'); };
 };
-G.Blob = function (parts, opt) { this.size = 0; this.type = (opt && opt.type) || ''; this._parts = parts; };
+G.Blob = function (parts, opt) { this.type = (opt && opt.type) || ''; this._parts = parts || []; this.size = this._bytes().length; };
+G.Blob.prototype._bytes = function () {
+  if (this._u8) return this._u8;
+  var chunks = [], n = 0;
+  this._parts.forEach(function (p) {
+    var u;
+    if (p instanceof ArrayBuffer) u = new Uint8Array(p);
+    else if (p && p.buffer instanceof ArrayBuffer) u = new Uint8Array(p.buffer, p.byteOffset || 0, p.byteLength);
+    else if (p && p._bytes) u = p._bytes();
+    else { var s = unescape(encodeURIComponent(String(p))); u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); }
+    chunks.push(u); n += u.length;
+  });
+  var o = new Uint8Array(n), k = 0; chunks.forEach(function (u) { o.set(u, k); k += u.length; });
+  return (this._u8 = o);
+};
+G.Blob.prototype.arrayBuffer = function () { var u = this._bytes(); return Promise.resolve(u.buffer.slice(u.byteOffset, u.byteOffset + u.length)); };
+G.Blob.prototype.text = function () { var u = this._bytes(), s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); try { s = decodeURIComponent(escape(s)); } catch (e) {} return Promise.resolve(s); };
+G.Blob.prototype.slice = function (a, b, t) { return new G.Blob([this._bytes().slice(a, b)], { type: t || this.type }); };
 G.FileReader = function () { this.readAsDataURL = this.readAsText = this.readAsArrayBuffer = function () { var s = this; setTimeout(function () { s.result = ''; if (s.onload) s.onload({ target: s }); }, 0); }; };
 G.TextEncoder = G.TextEncoder || function () { this.encode = function (s) { s = unescape(encodeURIComponent(String(s))); var a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }; };
 G.TextDecoder = G.TextDecoder || function () { this.decode = function (a) { if (!a) return ''; a = new Uint8Array(a.buffer || a); var s = ''; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); try { return decodeURIComponent(escape(s)); } catch (e) { return s; } }; };

@@ -20,7 +20,7 @@ import (
 //go:embed runtime.elf
 var runtimeELF []byte
 
-const version = "1.3"
+const version = "2.0 NEXT"
 
 func pause() {
 	if runtime.GOOS == "windows" && os.Getenv("PROMPT") == "" {
@@ -39,6 +39,7 @@ var badName = regexp.MustCompile(`[^A-Za-z0-9 _\-]+`)
 
 type cliFlags struct {
 	out, title, pakOnly, folderOut string
+	perfil, audio                  string
 	quiet, menu, direct, noColor   bool
 }
 
@@ -48,6 +49,8 @@ func main() {
 	flag.StringVar(&f.title, "titulo", "", "nome do jogo (padrao: <title> do HTML ou nome da pasta)")
 	flag.StringVar(&f.pakOnly, "pak", "", "gera so o GAME.PAK neste caminho (para testes)")
 	flag.StringVar(&f.folderOut, "pasta", "", "tambem gera uma pasta com HTML2PS2.ELF + GAME.PAK (para rodar pelo USB/uLaunchELF)")
+	flag.StringVar(&f.perfil, "perfil", "", "desempenho: qualidade | equilibrado | leve | ultraleve")
+	flag.StringVar(&f.audio, "audio", "", "som: desligado | baixa | normal | alta")
 	flag.BoolVar(&f.quiet, "q", false, "menos mensagens")
 	flag.BoolVar(&f.menu, "menu", false, "abre o menu interativo mesmo com argumentos")
 	flag.BoolVar(&f.direct, "direto", false, "converte direto, sem menu")
@@ -104,6 +107,15 @@ func runDirect(in string, f *cliFlags) {
 	if j.hasCfg {
 		fmt.Println("Usando configuracoes de ps2.json")
 	}
+	if f.perfil != "" {
+		j.cfg["perfil"] = f.perfil
+		for _, k := range perfKeys {
+			delete(j.cfg, k)
+		}
+	}
+	if f.audio != "" {
+		j.cfg["audio"] = f.audio
+	}
 	fmt.Printf("Jogo:  %s\nPasta: %s\nHTML:  %s\n\n", j.title, j.root, j.htmlRel)
 	j.log = func(s string) {
 		if !f.quiet {
@@ -142,7 +154,10 @@ func runDirect(in string, f *cliFlags) {
 }
 
 func printStats(stats *Stats) {
-	fmt.Printf("\n%d arquivos, %d imagens, %d ignorados - pacote de %.1f MB\n", stats.Files, stats.Images, stats.Skipped, float64(stats.Bytes)/1048576)
+	fmt.Printf("\n%d arquivos, %d imagens, %d sons, %d ignorados - pacote de %.1f MB\n", stats.Files, stats.Images, stats.Sounds, stats.Skipped, float64(stats.Bytes)/1048576)
+	if stats.Deduped > 0 {
+		fmt.Printf("%d arquivo(s) repetido(s) guardado(s) uma vez so\n", stats.Deduped)
+	}
 	if len(stats.Warnings) > 0 {
 		fmt.Println("\nAvisos:")
 		for _, w := range stats.Warnings {

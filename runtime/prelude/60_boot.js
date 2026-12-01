@@ -155,11 +155,12 @@ G.__h2p_frame = function () {
   if (!__started) {
     try { __boot(); } catch (e) { __reportError(e); __started = true; }
   }
-  if (__lastFrame) { var dt = now - __lastFrame; if (dt > 0) __fps = __fps * 0.9 + (1000 / dt) * 0.1; }
+  if (__lastFrame) { var dt = now - __lastFrame; if (dt > 0) { __fps = __fps * 0.9 + (1000 / dt) * 0.1; __diagFrame(dt); } }
   __lastFrame = now; __frameNo++;
   var p0 = N.now();
   try { __pollInput(now); } catch (e) { __reportError(e); }
   __runTimers(now);
+  try { __auTick(now); } catch (e) { __reportError(e); }
   var p1 = N.now();
   if (__raf.length) {
     var list = __raf; __raf = [];

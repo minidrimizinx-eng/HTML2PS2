@@ -1,4 +1,4 @@
-# HTML2PS2
+# HTML2PS2 NEXT (v2.0)
 
 Transforma um jogo feito em **HTML, CSS e JavaScript** em uma **.iso de PlayStation 2**,
 que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
@@ -22,9 +22,11 @@ que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
 | **Pasta para USB** | também gera `HTML2PS2.ELF` + `GAME.PAK` para rodar pelo uLaunchELF |
 | **Título** | o nome do jogo |
 | **Cor de fundo** | 8 cores prontas ou qualquer `#RRGGBB` |
-| **Mostrar FPS** | não, sim ou detalhe |
+| **Mostrar FPS** | não, sim, detalhe ou gráfico (no jogo, **L3 + R3** troca a qualquer hora) |
 | **Ajuste da tela** | automático, original, canvas ou preencher |
 | **WebGL / 3D** | automático, sim ou não |
+| **Perfil** (NEXT) | Qualidade máxima, Equilibrado, Leve ou Ultra leve |
+| **Opções secundárias** (NEXT) | som, qualidade das imagens, imagens em 16 bits, compactar o JS, quadros por segundo, console, efeitos e coleta de lixo; cada uma pode ser mudada à mão |
 | **Cores do programa** | Azul PS2, Verde, Roxo, Laranja, Rosa, Arco-íris ou Clássico (sem cores) |
 | **Abrir a pasta no fim** | abre o Explorer com a ISO selecionada |
 | **Gravar no ps2.json** | guarda as opções do jogo na pasta dele |
@@ -36,7 +38,7 @@ As escolhas do programa (onde salvar, nome, cores, recentes) ficam guardadas em
 Também funciona pela linha de comando (sem menu):
 
 ```
-html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-pasta pasta_usb] [-sem-cor] [-menu] [-direto]
+html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-perfil leve] [-audio normal] [-pasta pasta_usb] [-sem-cor] [-menu] [-direto]
 ```
 
 * **PCSX2:** Sistema > Iniciar ISO.
@@ -78,6 +80,44 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-pasta pasta_usb] [-sem
 | Start / Select | Enter / Esc |
 | Analógico direito | Cursor do mouse (R3 = botão direito) |
 
+## Novidades da v2.0 — HTML2PS2 NEXT
+
+### Som 🔊
+* `mp3`, `ogg` e `wav` (arquivos ou `data:audio/...;base64` dentro do código) são convertidos pelo programa para
+  IMA ADPCM, 4× menor que o original sem compressão, e tocados por um mixer próprio no PS2 (32 vozes, saída pelo `audsrv`).
+* Funcionam `new Audio()`, `<audio>` (`play`, `pause`, `loop`, `volume`, `currentTime`, `playbackRate`, eventos)
+  e a **Web Audio API**: `AudioContext`, `decodeAudioData`, `AudioBufferSourceNode`, `OscillatorNode` (seno, quadrada,
+  dente-de-serra, triângulo), `GainNode`, `StereoPannerNode`/`PannerNode` e automação (`setValueAtTime`, `linearRampToValueAtTime`...).
+  Filtros, delay e compressores passam o som sem efeito.
+* `fetch('som.mp3')` + `decodeAudioData`, `URL.createObjectURL(blob)` e WAVs criados pelo jogo também funcionam.
+* Arquivos repetidos (o mesmo som ou imagem com dois nomes) ficam uma vez só no pacote.
+
+### Perfis de desempenho ⚡
+| Perfil | Som | Imagens | 16 bits | JS compacto | FPS | Console | Efeitos |
+|---|---|---|---|---|---|---|---|
+| **Qualidade máxima** | 32 kHz estéreo | até 512×512 | não | não | 60 | ligado | completos |
+| **Equilibrado** (padrão) | 22 kHz mono | até 512×512 | não | não | 60 | ligado | completos |
+| **Leve** | 22 kHz mono | até 320×320 | automático | sim | 60 | desligado | sem sombras |
+| **Ultra leve** | 11 kHz mono | até 192×192 | sempre | sim | 30 fixos | desligado | sem sombras |
+
+* **Imagens em 16 bits**: metade da RAM e da memória de vídeo, e o GS desenha mais rápido.
+  No modo automático só vão para 16 bits as imagens sem meia-transparência (sprites recortados), que ficam idênticas.
+* **Compactar o JavaScript**: tira espaços, comentários e encurta nomes internos. O jogo ocupa menos RAM e
+  o QuickJS carrega mais rápido. Se algum trecho não puder ser compactado, ele fica como era.
+* **Quadros por segundo fixos (30 ou 20)**: para jogos que não alcançam 60, o movimento fica liso, sem trancos
+  (Caça Estrelas: de 34–47 fps oscilando para 30 cravados).
+* **Console desligado**: `console.log` vira nada (jogos que escrevem no console a cada quadro ficam bem mais rápidos).
+* **Efeitos simples**: `shadowBlur`/`shadowColor` do canvas são ignorados.
+* **Coleta de lixo**: “menos pausas” (usa mais RAM) ou “menos memória” (coleta mais vezes).
+
+### Diagnóstico 📊
+* `"fps": "detalhe"` mostra média, **1% low**, pior quadro, tempo de cada etapa, RAM, triângulos e sprites
+  desenhados, texturas na memória e vozes de som tocando.
+* `"fps": "grafico"` mostra também um **gráfico do tempo de cada quadro** (verde = 60 fps, amarelo = 30, vermelho = mais lento).
+* **L3 + R3 juntos** no controle trocam o painel a qualquer momento (desligado → FPS → detalhe → gráfico), mesmo
+  com `"fps": false`. Para bloquear, use `"diagnostico": false`.
+* O modo detalhe ficou mais leve: antes, a medição de memória causava um tranco a cada meio segundo.
+
 ## `ps2.json` (opcional, na pasta do jogo)
 
 ```json
@@ -89,11 +129,35 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-pasta pasta_usb] [-sem
   "tela": "auto",
   "teclado": "auto",
   "controles": { "cross": "Space", "circle": ["KeyX", "Backspace"], "r1": "mouse" },
-  "webgl": "auto"
+  "webgl": "auto",
+
+  "perfil": "equilibrado",
+  "audio": "normal",
+  "texturas": "alta",
+  "texturas_16bit": "auto",
+  "minificar_js": false,
+  "fps_alvo": 60,
+  "console": true,
+  "efeitos": "completos",
+  "gc": "normal"
 }
 ```
 
-`fps`: use `true` para mostrar o FPS, ou `"detalhe"` para ver também quanto tempo cada parte leva
+As opções do NEXT são todas opcionais: o que não estiver no arquivo vem do `perfil`.
+
+| Chave | Valores |
+|---|---|
+| `perfil` | `qualidade`, `equilibrado`, `leve`, `ultraleve` |
+| `audio` | `desligado`, `baixa` (11 kHz mono), `normal` (22 kHz mono), `alta` (32 kHz estéreo) |
+| `texturas` | `alta` (512×512), `media` (320×320), `baixa` (192×192) |
+| `texturas_16bit` | `false`, `"auto"`, `true` |
+| `minificar_js` | `true` / `false` |
+| `fps_alvo` | `60`, `30`, `20` |
+| `console` | `true` / `false` |
+| `efeitos` | `completos`, `simples` |
+| `gc` | `normal`, `menos_pausas`, `menos_memoria` |
+
+`fps`: use `true` para mostrar o FPS, `"grafico"` para o gráfico de quadros, ou `"detalhe"` para ver também quanto tempo cada parte leva
 (entrada, jogo, dom, desenho, gpu e webgl, em ms), a memória usada e as últimas mensagens do
 `console` na parte de baixo da tela. Isso ajuda a achar o que deixa o jogo lento ou o que deu errado.
 
@@ -133,8 +197,9 @@ Tire uma foto dessa tela para reportar o problema.
 ## Limites
 
 * A tela tem 640×448, e o PS2 tem 32 MB de RAM: jogos leves rodam melhor.
-* **Ainda não há som:** arquivos de áudio são ignorados.
-* As imagens são reduzidas para no máximo 512×512 pixels de área (1024 px por lado).
+* Som: `mp3`, `ogg` e `wav` (PCM). `m4a`, `aac`, `opus`, `flac` e MIDI ainda não (converta para mp3/ogg).
+  Sons criados durante o jogo só tocam se forem WAV ou Web Audio (osciladores e buffers).
+* As imagens são reduzidas para no máximo 512×512 pixels de área (1024 px por lado), ou menos nos perfis leves.
 * O jogo pode ter até 20 MB no total.
 * Fontes da internet (Google Fonts) são trocadas pela fonte padrão.
 * Não há rede (`fetch` só lê arquivos do próprio jogo) nem fontes personalizadas.

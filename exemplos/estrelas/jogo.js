@@ -4,6 +4,19 @@ const tela = document.getElementById('tela');
 const ctx = tela.getContext('2d');
 const W = tela.width, H = tela.height;
 
+// Som (HTML2PS2 NEXT): efeitos gerados pela Web Audio API, sem arquivos
+let ac = null;
+function bip(freq, dur, tipo, vol, desce) {
+  try {
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = tipo || 'square'; o.frequency.setValueAtTime(freq, t);
+    if (desce) o.frequency.linearRampToValueAtTime(freq * desce, t + dur);
+    g.gain.setValueAtTime(vol || 0.15, t); g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur);
+  } catch (e) { /* sem som: o jogo continua */ }
+}
+
 const teclas = {};
 addEventListener('keydown', e => {
   teclas[e.code] = true;
@@ -25,6 +38,7 @@ function iniciar() {
   pontos = 0; vidas = 3; tempo = 0; invencivel = 90;
   for (let i = 0; i < 4; i++) novaEstrela();
   estado = 'jogo';
+  bip(440, 0.12, 'square', 0.12, 2);
 }
 function novaEstrela() { estrelas.push({ x: 30 + Math.random() * (W - 60), y: 50 + Math.random() * (H - 80), a: Math.random() * 6 }); }
 function novoInimigo() {
@@ -60,7 +74,7 @@ function atualizar() {
   for (let i = estrelas.length - 1; i >= 0; i--) {
     const s = estrelas[i]; s.a += 0.05;
     if (Math.hypot(s.x - jogador.x, s.y - jogador.y) < jogador.r + 12) {
-      estrelas.splice(i, 1); pontos += 10; explodir(s.x, s.y, '#ffd84a', 14); novaEstrela();
+      estrelas.splice(i, 1); pontos += 10; explodir(s.x, s.y, '#ffd84a', 14); bip(880, 0.1, 'triangle', 0.2, 1.5); novaEstrela();
     }
   }
   if (tempo % Math.max(25, 90 - Math.floor(tempo / 120)) === 0) novoInimigo();
@@ -68,7 +82,7 @@ function atualizar() {
     const e = inimigos[i]; e.x += e.vx; e.y += e.vy;
     if (e.x < -40 || e.x > W + 40 || e.y < -40 || e.y > H + 40) { inimigos.splice(i, 1); continue; }
     if (!invencivel && Math.hypot(e.x - jogador.x, e.y - jogador.y) < jogador.r + e.r) {
-      inimigos.splice(i, 1); vidas--; invencivel = 90; explodir(jogador.x, jogador.y, '#ff4d6d', 30);
+      inimigos.splice(i, 1); vidas--; invencivel = 90; explodir(jogador.x, jogador.y, '#ff4d6d', 30); bip(160, 0.35, 'sawtooth', 0.2, 0.3);
       if (vidas <= 0) {
         estado = 'fim';
         if (pontos > recorde) { recorde = pontos; localStorage.setItem('recorde', recorde); }

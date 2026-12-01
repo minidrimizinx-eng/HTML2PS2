@@ -12,7 +12,7 @@ G.window = G; G.self = G; G.top = G; G.parent = G; G.frames = G;
 G.innerWidth = SW; G.innerHeight = SH; G.outerWidth = SW; G.outerHeight = SH;
 G.devicePixelRatio = 1; G.scrollX = 0; G.scrollY = 0; G.pageXOffset = 0; G.pageYOffset = 0;
 G.screen = { width: SW, height: SH, availWidth: SW, availHeight: SH, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener: function () {} } };
-G.navigator = { userAgent: 'Mozilla/5.0 (PlayStation 2; HTML2PS2) QuickJS', platform: 'PS2', language: 'pt-BR', languages: ['pt-BR', 'en'], onLine: false, maxTouchPoints: 1, hardwareConcurrency: 1, vibrate: function () { return false; }, getGamepads: function () { return __gpList(); } };
+G.navigator = { userAgent: 'Mozilla/5.0 (PlayStation 2; HTML2PS2) QuickJS', appVersion: '5.0 (PlayStation 2; HTML2PS2)', appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', vendor: '', cookieEnabled: false, platform: 'PS2', language: 'pt-BR', languages: ['pt-BR', 'en'], onLine: false, maxTouchPoints: 1, hardwareConcurrency: 1, vibrate: function () { return false; }, getGamepads: function () { return __gpList(); } };
 G.location = { href: 'file:///index.html', protocol: 'file:', host: '', hostname: '', port: '', pathname: '/index.html', search: '', hash: '', origin: 'null', reload: function () { N.log('[html2ps2] location.reload() -> reiniciando'); __h2pReload(); }, assign: function () {}, replace: function () {}, toString: function () { return this.href; } };
 G.history = { length: 1, state: null, pushState: function () {}, replaceState: function () {}, back: function () {}, forward: function () {}, go: function () {} };
 

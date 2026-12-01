@@ -206,6 +206,11 @@ function __pollInput(now) {
     for (var b = 0; b < 16; b++) { var pr = !!(btn & STD[b]); g.buttons[b].pressed = pr; g.buttons[b].touched = pr; g.buttons[b].value = pr ? 1 : 0; }
     g.axes[0] = __axis(st[2]); g.axes[1] = __axis(st[3]); g.axes[2] = __axis(st[4]); g.axes[3] = __axis(st[5]);
     if (port === 0) {
+      /* L3 + R3 juntos: troca o painel de diagnostico (desligado > FPS > detalhe > grafico) */
+      var both = (btn & (PADB.l3 | PADB.r3)) === (PADB.l3 | PADB.r3);
+      if (both && !__diagCombo && CFG.diagnostico !== false) { __diagMode = (__diagMode + 1) % 4; __toast = ['Diagnostico: desligado', 'Diagnostico: FPS', 'Diagnostico: detalhe', 'Diagnostico: grafico'][__diagMode]; __toastTime = now; }
+      __diagCombo = both;
+      if (both) btn &= ~(PADB.l3 | PADB.r3);
       mainBtn = btn;
       /* analogico esquerdo -> direcionais */
       if (st[2] < 64) mainBtn |= PADB.left; if (st[2] > 192) mainBtn |= PADB.right;
@@ -293,15 +298,58 @@ function __drawOverlay(now) {
     N.quad(x0, y0, x0 + w, y0, x0 + w, y0 + h2, x0, y0 + h2, 20, 20, 30, 235);
     lines2.forEach(function (l, i) { __drawGlyphs(l, x0 + 16, y0 + 26 + i * 20, 16, false, false, 255, 255, 255, 255, I, 0); });
   }
-  if (CFG.fps) {
-    __drawGlyphs(Math.round(__fps) + ' fps', SW - 70, 20, 14, true, false, 255, 255, 0, 255, I, 0);
-    if (CFG.fps === 'detalhe' || CFG.fps === 2) {
-      var nm = ['entrada', 'jogo', 'dom', 'desenho', 'gpu'];
-      for (var k = 0; k < 5; k++) __drawGlyphs(nm[k] + ' ' + __prof[k].toFixed(1), SW - 120, 40 + k * 16, 13, false, false, 255, 255, 0, 255, I, 0);
-      if (__glOn) __drawGlyphs('webgl ' + __prof[5].toFixed(1), SW - 120, 40 + 5 * 16, 13, false, false, 255, 255, 0, 255, I, 0);
-      if (N.mem) { if (!(__frameNo % 30)) __memTxt = 'mem ' + (N.mem()[0] / 1024).toFixed(1) + ' MB'; __drawGlyphs(__memTxt, SW - 120, 40 + 6 * 16, 13, false, false, 255, 255, 0, 255, I, 0); }
-      for (var q = 0; q < __logTail.length; q++) __drawGlyphs(__logTail[q], 6, SH - 8 - (__logTail.length - q) * 14, 11, false, false, 255, 255, 160, 255, I, 0);
+  if (__diagMode) __drawDiag(now, I);
+}
+/* ---- painel de diagnostico (HTML2PS2 NEXT) ---- */
+var __diagMode = CFG.fps === 'grafico' ? 3 : (CFG.fps === 'detalhe' || CFG.fps === 2) ? 2 : CFG.fps ? 1 : 0, __diagCombo = false;
+var __ftHist = new Float32Array(120), __ftPos = 0, __diagTxt = null, __diagAt = 0;
+function __diagFrame(dt) { __ftHist[__ftPos] = dt; __ftPos = (__ftPos + 1) % 120; }
+function __diagStats() {
+  var a = Array.prototype.slice.call(__ftHist).filter(function (x) { return x > 0; });
+  if (!a.length) return { avg: 0, min: 0, low: 0, worst: 0 };
+  var sum = 0, worst = 0; a.forEach(function (x) { sum += x; if (x > worst) worst = x; });
+  var s = a.slice().sort(function (x, y) { return y - x; }), k = Math.max(1, Math.floor(a.length / 100));
+  var lowT = 0; for (var i = 0; i < k; i++) lowT += s[i];
+  return { avg: 1000 / (sum / a.length), low: 1000 / (lowT / k), worst: worst };
+}
+function __diagLine(t, x, y, r, g, b, I) { __drawGlyphs(t, x + 1, y + 1, 13, false, false, 0, 0, 0, 200, I, 0); __drawGlyphs(t, x, y, 13, false, false, r, g, b, 255, I, 0); }
+function __drawDiag(now, I) {
+  var Y = [255, 255, 0];
+  __drawGlyphs(Math.round(__fps) + ' fps', SW - 70, 20, 14, true, false, 255, 255, 0, 255, I, 0);
+  if (__diagMode === 1) return;
+  if (now - __diagAt > 500 || !__diagTxt) {
+    __diagAt = now;
+    var st = __diagStats(), m = N.mem ? N.mem(true) : [0, 0, 0], ss = N.stats ? N.stats() : [0, 0, 0, 0, 0], au = N.auInfo ? N.auInfo() : [0, 0, 0, 0, 0];
+    __diagTxt = [
+      'media ' + st.avg.toFixed(1) + '  1% ' + st.low.toFixed(1) + ' fps',
+      'pior quadro ' + st.worst.toFixed(1) + ' ms',
+      'entrada ' + __prof[0].toFixed(1) + '  jogo ' + __prof[1].toFixed(1),
+      'dom ' + __prof[2].toFixed(1) + '  desenho ' + __prof[3].toFixed(1),
+      'gpu ' + __prof[4].toFixed(1) + (__glOn ? '  webgl ' + __prof[5].toFixed(1) : '') + ' ms',
+      'RAM ' + (m[0] / 1024).toFixed(1) + ' / 32 MB  (heap ' + (m[1] / 1024).toFixed(1) + ')',
+      'tri ' + ss[0] + '  sprites ' + ss[1] + (ss[2] ? '  3D ' + ss[2] : ''),
+      'texturas ' + ss[3] + ' (' + (ss[4] / 1024).toFixed(1) + ' MB extra)',
+      au[0] ? 'som ' + au[1] + ' Hz  vozes ' + au[2] + ' (pico ' + au[3] + ')' + (au[4] ? '  falhas ' + au[4] : '') : (__auRate > 0 ? 'som pronto (nenhum tocou ainda)' : 'som desligado (opcao)')
+    ];
+  }
+  var x0 = SW - 214, y0 = 32, h = __diagTxt.length * 15 + 8;
+  N.quad(x0 - 6, y0, SW - 4, y0, SW - 4, y0 + h, x0 - 6, y0 + h, 0, 0, 0, 150);
+  for (var k = 0; k < __diagTxt.length; k++) __diagLine(__diagTxt[k], x0, y0 + 16 + k * 15, Y[0], Y[1], Y[2], I);
+  if (__diagMode === 3) {
+    /* grafico dos ultimos 120 quadros: verde ate 16,7 ms (60 fps), amarelo ate 33,3 ms (30), vermelho acima */
+    var gx = 8, gy = SH - 12, gh = 70, bw = 2;
+    N.quad(gx - 4, gy - gh - 18, gx + 120 * bw + 4, gy - gh - 18, gx + 120 * bw + 4, gy + 4, gx - 4, gy + 4, 0, 0, 0, 160);
+    for (var i = 0; i < 120; i++) {
+      var v = __ftHist[(__ftPos + i) % 120]; if (!(v > 0)) continue;
+      var hh = Math.min(gh, v / 50 * gh), c = v <= 17.5 ? [60, 220, 90] : v <= 34 ? [240, 200, 40] : [240, 60, 60];
+      N.quad(gx + i * bw, gy - hh, gx + i * bw + bw, gy - hh, gx + i * bw + bw, gy, gx + i * bw, gy, c[0], c[1], c[2], 230);
     }
+    var l60 = gy - 16.7 / 50 * gh, l30 = gy - 33.3 / 50 * gh;
+    N.quad(gx, l60, gx + 240, l60, gx + 240, l60 + 1, gx, l60 + 1, 255, 255, 255, 120);
+    N.quad(gx, l30, gx + 240, l30, gx + 240, l30 + 1, gx, l30 + 1, 255, 255, 255, 120);
+    __diagLine('tempo de quadro (ms)  60fps / 30fps', gx, gy - gh - 5, 255, 255, 255, I);
+  } else {
+    for (var q = 0; q < __logTail.length; q++) __drawGlyphs(__logTail[q], 6, SH - 8 - (__logTail.length - q) * 14, 11, false, false, 255, 255, 160, 255, I, 0);
   }
 }
 var __fps = 60, __lastFrame = 0, __memTxt = '', __frameNo = 0;

@@ -608,7 +608,7 @@ C2.fill = function (a, b) {
   if (saved) { this._paths = saved[0]; this._cur = saved[1]; }
   __touchCanvas(this.canvas);
 };
-C2._shadowed = function () { var c = parseColor(this._s.shadowColor); return c && c[3] > 0 && (this._s.shadowOffsetX || this._s.shadowOffsetY || this._s.shadowBlur) ? c : null; };
+C2._shadowed = function () { if (__fxSimple) return null; var c = parseColor(this._s.shadowColor); return c && c[3] > 0 && (this._s.shadowOffsetX || this._s.shadowOffsetY || this._s.shadowBlur) ? c : null; };
 C2._shadowTris = function (pts, idx) {
   var c = parseColor(this._s.shadowColor), ox = this._s.shadowOffsetX, oy = this._s.shadowOffsetY;
   TBc = [c[0], c[1], c[2], c[3] * 255 * this._s.globalAlpha * (this._s.shadowBlur > 0 ? 0.6 : 1)];

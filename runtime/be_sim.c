@@ -16,7 +16,7 @@ static float zb[H][W];
 static int sc[4] = {0,0,W-1,H-1};
 static int frame = 0;
 
-typedef struct { int w, h, stride; unsigned char *px; int used; } STex;
+typedef struct { int w, h, stride; unsigned char *px; int used, b16; } STex;
 static STex tx[4096];
 
 void be_init(int *w, int *h){ *w = W; *h = H; }
@@ -25,7 +25,28 @@ void be_log(const char *s){ fputs(s, stderr); }
 void be_fatal(const char *msg){ fprintf(stderr, "[FATAL] %s\n", msg); exit(2); }
 void be_stage(const char *s){ (void)s; }
 void be_busy(int on){ (void)on; }
-double be_now_ms(void){ return frame * (1000.0/59.94); }
+static int vbl = 0, fps_div = 1;
+double be_now_ms(void){ return vbl * (1000.0/59.94); }
+const char *be_audio_error(void){ return ""; }
+void be_set_fps(int fps){ fps_div = fps >= 55 ? 1 : fps >= 28 ? 2 : 3; }
+/* audio: AUDIO_OUT=arquivo grava PCM estereo 16 bits cru */
+static void (*au_fn)(short *, int) = NULL; static int au_rate = 0; static double au_frac = 0; static FILE *au_file = NULL;
+int be_audio_start(int rate, void (*render)(short *out, int frames)){
+    au_fn = render; au_rate = rate;
+    if(getenv("AUDIO_OUT")) au_file = fopen(getenv("AUDIO_OUT"), "wb");
+    return 1;
+}
+void be_audio_lock(void){}
+void be_audio_unlock(void){}
+int be_audio_underruns(void){ return 0; }
+static void au_frame(void){
+    if(!au_fn) return;
+    au_frac += au_rate * fps_div / 59.94;
+    int n = (int)au_frac; au_frac -= n;
+    static short buf[2 * 4096];
+    while(n > 0){ int m = n > 4096 ? 4096 : n; au_fn(buf, m); if(au_file) fwrite(buf, 4, m, au_file); n -= m; }
+    if(au_file) fflush(au_file);
+}
 
 void be_begin(int r, int g, int b){
     for(int y=0;y<H;y++) for(int x=0;x<W;x++){ fb[y][x][0]=r; fb[y][x][1]=g; fb[y][x][2]=b; zb[y][x]=0; }
@@ -43,6 +64,8 @@ static inline void blend(int x, int y, float r, float g, float b, float a){ /* a
 static void texel(STex *t, int x, int y, int rep, float *o){
     if(rep){ x = ((x % t->w)+t->w)%t->w; y = ((y % t->h)+t->h)%t->h; }
     else { if(x<0)x=0; if(y<0)y=0; if(x>=t->w)x=t->w-1; if(y>=t->h)y=t->h-1; }
+    if(t->b16){ unsigned char *q = t->px + ((size_t)y*t->stride + x)*2; unsigned v = q[0] | (q[1] << 8);
+        o[0]=(float)((v&31)*255/31); o[1]=(float)(((v>>5)&31)*255/31); o[2]=(float)(((v>>10)&31)*255/31); o[3]=(v&0x8000)?255.f:0.f; return; }
     unsigned char *p = t->px + ((size_t)y*t->stride + x)*4;
     o[0]=p[0]; o[1]=p[1]; o[2]=p[2]; o[3]=p[3];
 }
@@ -133,9 +156,10 @@ void be_tris3d(const float *v, int n, int id, int flags){
     for(int i=0;i<n;i++) raster3d(v + i*30, t, flags);
 }
 int be_tex_new(int w, int h, int stride, void *pixels){
-    for(int i=0;i<4096;i++) if(!tx[i].used){ tx[i].used=1; tx[i].w=w; tx[i].h=h; tx[i].stride=stride; tx[i].px=(unsigned char*)pixels; return i; }
+    for(int i=0;i<4096;i++) if(!tx[i].used){ tx[i].used=1; tx[i].b16=0; tx[i].w=w; tx[i].h=h; tx[i].stride=stride; tx[i].px=(unsigned char*)pixels; return i; }
     return -1;
 }
+int be_tex_new16(int w, int h, int stride, void *pixels){ int id = be_tex_new(w, h, stride, pixels); if(id >= 0) tx[id].b16 = 1; return id; }
 void be_tex_free(int id){ if(id>=0 && id<4096) tx[id].used = 0; }
 
 static int want(int f){
@@ -152,7 +176,8 @@ void be_end(void){
             for(int y=0;y<H;y++) for(int x=0;x<W;x++){ unsigned char c[3] = {(unsigned char)fb[y][x][0],(unsigned char)fb[y][x][1],(unsigned char)fb[y][x][2]}; fwrite(c,1,3,f); }
             fclose(f); }
     }
-    frame++;
+    frame++; vbl += fps_div;
+    au_frame();
     int maxf = getenv("MAXF") ? atoi(getenv("MAXF")) : 120;
     if(frame > maxf){ fprintf(stderr, "[sim] %d quadros\n", frame); exit(0); }
 }

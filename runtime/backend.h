@@ -30,18 +30,30 @@ void   be_scissor(int x0, int y0, int x1, int y1);
    O backend NAO copia: o buffer precisa continuar vivo. */
 int    be_tex_new(int w, int h, int stride, void *pixels);
 void   be_tex_free(int id);
+/* textura 16 bits (RGBA 5551: bit 15 = opaca), mesmo contrato da be_tex_new */
+int    be_tex_new16(int w, int h, int stride, void *pixels);
 
 /* controle: devolve 1 se conectado. botoes = mascara ativa-alta (bits do libpad do PS2) */
 int    be_pad(int port, int *buttons, int *lx, int *ly, int *rx, int *ry);
 double be_now_ms(void);
 void   be_log(const char *s);
-#define H2P_VERSION "v1.3"
+#define H2P_VERSION "v2.0 NEXT"
 void   be_fatal(const char *msg);      /* mostra o erro na tela e para */
 void   be_stage(const char *s);        /* etapa atual (aparece na tela de travamento) */
 void   be_busy(int on);                /* 1 = trabalho longo esperado (pausa o watchdog) */
 
 /* carrega o GAME.PAK inteiro (buffer alinhado em 128). NULL se nao achar */
 unsigned char *be_load_pak(size_t *size, int argc, char **argv);
+
+/* audio: liga a saida estereo 16 bits na taxa pedida; render(out, quadros) e chamado pela
+   thread de audio (com a trava). Devolve 0 se nao houver audio. */
+int    be_audio_start(int rate, void (*render)(short *out, int frames));
+void   be_audio_lock(void);
+void   be_audio_unlock(void);
+int    be_audio_underruns(void);
+/* quadros por segundo alvo: 60, 30 ou 20 (espera vblanks extras no be_end) */
+const char *be_audio_error(void);
+void   be_set_fps(int fps);
 
 /* salvamento (localStorage) */
 int    be_save(const char *key, const char *data, size_t len);

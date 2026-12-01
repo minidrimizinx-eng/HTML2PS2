@@ -265,6 +265,7 @@ type prefs struct {
 	USB      bool     `json:"usb"`
 	OpenDir  bool     `json:"abrir_pasta"`
 	Recent   []string `json:"recentes"`
+	Perfil   string   `json:"perfil"`
 }
 
 func prefsPath() string {
@@ -406,7 +407,7 @@ func fundoLabel(j *job) string {
 	return name
 }
 
-var fpsOpts = []opt{{"Não", "", nil}, {"Sim", "mostra o FPS no canto", nil}, {"Detalhe", "FPS + tempos, memória e últimas mensagens do console", nil}}
+var fpsOpts = []opt{{"Não", "L3+R3 no controle liga mesmo assim", nil}, {"Sim", "mostra o FPS no canto", nil}, {"Detalhe", "FPS, tempos, RAM, texturas, som e mensagens do console", nil}, {"Gráfico", "detalhe + gráfico do tempo de cada quadro", nil}}
 var telaOpts = []opt{
 	{"Automático", "(padrão)", nil},
 	{"Original", "sem esticar", nil},
@@ -422,6 +423,8 @@ func fpsIdx(j *job) int {
 		return 1
 	case "detalhe":
 		return 2
+	case "grafico":
+		return 3
 	}
 	return 0
 }
@@ -497,6 +500,9 @@ func interactive(initial string, f *cliFlags) {
 			p.addRecent(j.root)
 			p.save()
 			j.nameMode = p.NameMode % 3 // "personalizado" vale so para o jogo atual
+		}
+		if _, okp := j.cfg["perfil"]; !okp && p.Perfil != "" {
+			j.cfg["perfil"] = p.Perfil // ultimo perfil escolhido vale para os proximos jogos
 		}
 		switch optionsScreen(j, p) {
 		case "sair":
@@ -647,6 +653,23 @@ func optionsScreen(j *job, p *prefs) string {
 		fmt.Printf("   %s Ajuste da tela ....... %s\n", key("7"), telaOpts[telaIdx(j)].label)
 		fmt.Printf("   %s WebGL / 3D ........... %s\n", key("8"), webglOpts[webglIdx(j)].label)
 
+		section("HTML2PS2 NEXT · desempenho")
+		eff := applyProfile(j.cfg)
+		pf := profileOf(j.cfg)
+		nCust := 0
+		for _, k := range perfKeys {
+			if _, okc := j.cfg[k]; okc {
+				nCust++
+			}
+		}
+		pl := bold() + profileLabels[pf] + reset() + "  " + dim(profileDesc[pf])
+		fmt.Printf("   %s Perfil ............... %s\n", key("D"), pl)
+		extra := ""
+		if nCust > 0 {
+			extra = warn(fmt.Sprintf("  (%d mudada(s) à mão)", nCust))
+		}
+		fmt.Printf("   %s Opções secundárias ... %s%s\n", key("O"), dim("som "+fmt.Sprint(eff["audio"])+" · imagens "+strings.Replace(fmt.Sprint(eff["texturas"]), "media", "média", 1)+" · "+fmt.Sprint(eff["fps_alvo"])+" fps"), extra)
+
 		section("Programa")
 		fmt.Printf("   %s Cores do programa .... %s\n", key("9"), gradient(th.name))
 		fmt.Printf("   %s Abrir a pasta no fim . %s\n", key("A"), yesNo(p.OpenDir))
@@ -781,6 +804,8 @@ func optionsScreen(j *job, p *prefs) string {
 				j.cfg["fps"] = true
 			case 2:
 				j.cfg["fps"] = "detalhe"
+			case 3:
+				j.cfg["fps"] = "grafico"
 			}
 		case "7":
 			if i := choose("Ajuste da tela", telaOpts, telaIdx(j)); i == 0 {
@@ -797,6 +822,27 @@ func optionsScreen(j *job, p *prefs) string {
 			case 2:
 				j.cfg["webgl"] = false
 			}
+		case "d":
+			var o []opt
+			for _, n := range profileNames {
+				o = append(o, opt{profileLabels[n], profileDesc[n], nil})
+			}
+			cur := 1
+			for i, n := range profileNames {
+				if n == profileOf(j.cfg) {
+					cur = i
+				}
+			}
+			if i := choose("Perfil de desempenho", o, cur); i >= 0 {
+				j.cfg["perfil"] = profileNames[i]
+				for _, k := range perfKeys {
+					delete(j.cfg, k) // o perfil novo vale inteiro
+				}
+				p.Perfil = profileNames[i]
+				p.save()
+			}
+		case "o":
+			perfScreen(j)
 		case "9":
 			themeMenu(p)
 		case "a":
@@ -813,13 +859,70 @@ func optionsScreen(j *job, p *prefs) string {
 	}
 }
 
+// perfScreen: opcoes secundarias para deixar o jogo mais leve
+func perfScreen(j *job) {
+	for {
+		banner()
+		pf := profileOf(j.cfg)
+		section("Opções secundárias · perfil " + profileLabels[pf])
+		fmt.Println("   " + dim("Cada opção começa com o valor do perfil; mude só o que quiser."))
+		fmt.Println()
+		eff := applyProfile(j.cfg)
+		for i, k := range perfKeys {
+			mark := ""
+			if _, okc := j.cfg[k]; okc {
+				mark = warn(" *")
+			}
+			dots := strings.Repeat(".", max(2, 27-len([]rune(perfLabels[k]))))
+			fmt.Printf("   %s %s %s %s%s\n", key(strconv.Itoa(i+1)), perfLabels[k], dim(dots), perfValueLabel(k, eff[k]), mark)
+		}
+		fmt.Printf("\n   %s voltar todas para o perfil     %s voltar\n", key("P"), key("Enter"))
+		fmt.Println("   " + dim("* = mudada à mão (fica gravada no ps2.json com a opção G)"))
+		s := strings.ToLower(readLine("Opção: "))
+		if s == "" || stdinEOF {
+			return
+		}
+		if s == "p" {
+			for _, k := range perfKeys {
+				delete(j.cfg, k)
+			}
+			continue
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > len(perfKeys) {
+			continue
+		}
+		k := perfKeys[n-1]
+		var o []opt
+		cur := 0
+		for i, v := range perfChoices[k] {
+			d := ""
+			if fmt.Sprint(profiles[pf][k]) == fmt.Sprint(v) {
+				d = "(do perfil)"
+			}
+			if fmt.Sprint(eff[k]) == fmt.Sprint(v) {
+				cur = i
+			}
+			o = append(o, opt{perfValueLabel(k, v), d, nil})
+		}
+		if i := choose(perfLabels[k], o, cur); i >= 0 {
+			v := perfChoices[k][i]
+			if fmt.Sprint(profiles[pf][k]) == fmt.Sprint(v) {
+				delete(j.cfg, k)
+			} else {
+				j.cfg[k] = v
+			}
+		}
+	}
+}
+
 func writePs2JSON(j *job) error {
 	path := filepath.Join(j.root, "ps2.json")
 	cur := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil {
 		json.Unmarshal(b, &cur)
 	}
-	for _, k := range []string{"fundo", "fps", "tela", "webgl"} {
+	for _, k := range append([]string{"fundo", "fps", "tela", "webgl", "perfil"}, perfKeys...) {
 		if v, okv := j.cfg[k]; okv {
 			cur[k] = v
 		} else {
@@ -918,8 +1021,8 @@ func runConvert(j *job, p *prefs) string {
 		fmt.Printf("\r   %s\x1b[K\n", progressBar(1, 1))
 	}
 	if stats != nil {
-		fmt.Printf("\n   %s arquivos  ·  %s imagens  ·  %s ignorados  ·  pacote de %s\n",
-			bold()+strconv.Itoa(stats.Files)+reset(), bold()+strconv.Itoa(stats.Images)+reset(),
+		fmt.Printf("\n   %s arquivos  ·  %s imagens  ·  %s sons  ·  %s ignorados  ·  pacote de %s\n",
+			bold()+strconv.Itoa(stats.Files)+reset(), bold()+strconv.Itoa(stats.Images)+reset(), bold()+strconv.Itoa(stats.Sounds)+reset(),
 			bold()+strconv.Itoa(stats.Skipped)+reset(), bold()+fmt.Sprintf("%.1f MB", float64(stats.Bytes)/1048576)+reset())
 		if len(stats.Warnings) > 0 {
 			fmt.Println("\n   " + warn("Avisos:"))

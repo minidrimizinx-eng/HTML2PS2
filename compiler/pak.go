@@ -23,14 +23,12 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-const (
-	maxTexSide   = 1024
-	maxTexPixels = 512 * 512
-)
+// opcoes da conversao atual (preenchidas pelo BuildPak a partir do perfil / ps2.json)
+var curOpts = buildOpts{texPixels: 512 * 512, texSide: 1024, audioRate: 22050}
 
 type pakEntry struct {
 	name  string
-	kind  uint32 // 0 arquivo, 1 imagem
+	kind  uint32 // 0 arquivo, 1 imagem, 2 som
 	data  []byte
 	w, h  uint32
 	dw    uint32
@@ -41,14 +39,15 @@ type pakEntry struct {
 }
 
 type Stats struct {
-	Files, Images, Skipped int
-	Warnings               []string
-	Bytes                  int
+	Files, Images, Sounds, Skipped int
+	Deduped                        int
+	Warnings                       []string
+	Bytes                          int
 }
 
 var imageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".bmp": true, ".webp": true}
 var skipExt = map[string]string{
-	".mp3": "audio", ".ogg": "audio", ".wav": "audio", ".m4a": "audio", ".aac": "audio", ".flac": "audio", ".opus": "audio", ".weba": "audio", ".mid": "audio",
+	".m4a": "audio", ".aac": "audio", ".flac": "audio", ".opus": "audio", ".weba": "audio", ".mid": "audio",
 	".mp4": "video", ".webm": "video", ".mov": "video", ".avi": "video", ".mkv": "video",
 	".exe": "executavel", ".iso": "imagem de disco", ".zip": "arquivo compactado", ".rar": "arquivo compactado", ".7z": "arquivo compactado",
 	".psd": "arquivo do Photoshop", ".ttf": "fonte", ".otf": "fonte", ".woff": "fonte", ".woff2": "fonte", ".pdf": "pdf", ".bat": "script",
@@ -89,21 +88,27 @@ func convertImageReader(f io.Reader) (*pakEntry, string, error) {
 	dw, dh := w, h
 	note := ""
 	scale := 1.0
+	maxTexSide, maxTexPixels := curOpts.texSide, curOpts.texPixels
 	if dw > maxTexSide || dh > maxTexSide {
 		s := float64(maxTexSide) / float64(max(dw, dh))
 		scale = s
 	}
-	if float64(dw)*scale*float64(dh)*scale > maxTexPixels {
+	if float64(dw)*scale*float64(dh)*scale > float64(maxTexPixels) {
 		scale = sqrt(float64(maxTexPixels) / float64(dw*dh))
 	}
 	if scale < 1 {
 		dw = max(1, int(float64(w)*scale))
 		dh = max(1, int(float64(h)*scale))
-		note = fmt.Sprintf("reduzida de %dx%d para %dx%d (limite da memoria de video do PS2)", w, h, dw, dh)
+		if maxTexPixels < 512*512 {
+			note = fmt.Sprintf("reduzida de %dx%d para %dx%d (opcao de imagens mais leves)", w, h, dw, dh)
+		} else {
+			note = fmt.Sprintf("reduzida de %dx%d para %dx%d (limite da memoria de video do PS2)", w, h, dw, dh)
+		}
 	}
 	stride := (dw + 7) &^ 7
 	out := make([]byte, stride*dh*4)
 	opaque := true
+	binAlpha := true // so alpha 0 ou 255 (pode virar 16 bits sem perder nada)
 	var sr, sg, sb, cnt uint64
 	for y := 0; y < dh; y++ {
 		y0 := y * h / dh
@@ -134,6 +139,9 @@ func convertImageReader(f io.Reader) (*pakEntry, string, error) {
 			av := a / n
 			if av < 255 {
 				opaque = false
+				if av > 8 {
+					binAlpha = false
+				}
 			}
 			out[d+3] = byte((av + 1) >> 1)
 			if av > 128 {
@@ -151,7 +159,39 @@ func convertImageReader(f io.Reader) (*pakEntry, string, error) {
 	if cnt > 0 {
 		e.avg = uint32(sr/cnt)<<16 | uint32(sg/cnt)<<8 | uint32(sb/cnt)
 	}
+	if curOpts.tex16 == 2 || (curOpts.tex16 == 1 && binAlpha) {
+		to16(e)
+	}
 	return e, note, nil
+}
+
+// to16 converte a imagem para RGBA 5551 (metade da RAM e da VRAM; o PS2 desenha mais rapido)
+func to16(e *pakEntry) {
+	n := len(e.data) / 4
+	out := make([]byte, n*2)
+	// pontilhado ordenado 2x2 para nao criar faixas em degrades
+	dith := [4]int{0, 4, 6, 2}
+	stride := int(e.strd)
+	for i := 0; i < n; i++ {
+		x, y := i%stride, i/stride
+		d := dith[(y&1)*2+(x&1)]
+		c := func(v byte) uint16 {
+			k := (int(v) + d) >> 3
+			if k > 31 {
+				k = 31
+			}
+			return uint16(k)
+		}
+		px := e.data[i*4:]
+		v := c(px[0]) | c(px[1])<<5 | c(px[2])<<10
+		if px[3] >= 64 {
+			v |= 0x8000
+		}
+		out[i*2] = byte(v)
+		out[i*2+1] = byte(v >> 8)
+	}
+	e.data = out
+	e.flags |= 2
 }
 
 func sqrt(x float64) float64 {
@@ -168,6 +208,9 @@ func sqrt(x float64) float64 {
 // BuildPak le a pasta do jogo e monta o GAME.PAK
 func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(string)) ([]byte, *Stats, error) {
 	st := &Stats{}
+	cfg = applyProfile(cfg)
+	curOpts = optsFrom(cfg)
+	log(fmt.Sprintf("  perfil de desempenho: %s", profileLabels[curOpts.profile]))
 	var entries []*pakEntry
 	dataSeen := map[string]bool{}
 	var paths []string
@@ -206,6 +249,32 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 			continue
 		}
 		info, _ := os.Stat(p)
+		if audioExt[ext] {
+			if curOpts.audioRate == 0 {
+				st.Skipped++
+				continue
+			}
+			if info.Size() > 48<<20 {
+				st.Skipped++
+				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: som grande demais (%d MB) - ignorado", rel, info.Size()>>20))
+				continue
+			}
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return nil, nil, err
+			}
+			e, note, err := convertAudio(raw, ext, curOpts.audioRate, curOpts.audioStereo)
+			if err != nil {
+				st.Skipped++
+				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %v", rel, err))
+				continue
+			}
+			e.name = rel
+			entries = append(entries, e)
+			st.Sounds++
+			log(fmt.Sprintf("  som     %-40s %s, %d KB", rel, note, len(e.data)>>10))
+			continue
+		}
 		if imageExt[ext] {
 			e, note, err := convertImage(p)
 			if err != nil {
@@ -232,12 +301,47 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 		}
 		// remove BOM UTF-8
 		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
-		// som/video/fontes embutidos em base64 nao funcionam no PS2: remove para economizar RAM
-		if ext := strings.ToLower(filepath.Ext(p)); ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".css" || ext == ".json" {
+		isText := ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".css" || ext == ".json"
+		// som embutido em base64: converte para o formato do PS2 e troca a URI por um marcador curto
+		if isText {
+			n0 := st.Sounds
+			data = embeddedAudio.ReplaceAllFunc(data, func(uri []byte) []byte {
+				if curOpts.audioRate == 0 {
+					return []byte("data:audio/wav;base64,")
+				}
+				name := "__snd/" + dataImageName(uri)[7:]
+				if !dataSeen[name] {
+					raw, err := base64.StdEncoding.DecodeString(strings.TrimRight(string(uri[bytes.IndexByte(uri, ',')+1:]), "="))
+					if err != nil {
+						raw, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(string(uri[bytes.IndexByte(uri, ',')+1:]), "="))
+					}
+					if err != nil {
+						return uri
+					}
+					e, _, err := convertAudio(raw, "", curOpts.audioRate, curOpts.audioStereo)
+					if err != nil {
+						return []byte("data:audio/wav;base64,")
+					}
+					dataSeen[name] = true
+					e.name = name
+					entries = append(entries, e)
+					st.Sounds++
+				}
+				return []byte("data:audio/x-h2p;base64," + base64.StdEncoding.EncodeToString([]byte("H2PSND"+name)))
+			})
+			if k := st.Sounds - n0; k > 0 {
+				log(fmt.Sprintf("  som     %d som(ns) embutido(s) em %s convertido(s)", k, rel))
+			}
+			// video/fontes embutidos em base64 nao funcionam no PS2: remove para economizar RAM
 			before := len(data)
-			data = embeddedMedia.ReplaceAll(data, []byte("data:$1;base64,"))
+			data = embeddedMedia.ReplaceAllFunc(data, func(m []byte) []byte {
+				if bytes.HasPrefix(m, []byte("data:audio/x-h2p;")) {
+					return m
+				}
+				return append([]byte("data:"), append(embeddedMedia.FindSubmatch(m)[1], ";base64,"...)...)
+			})
 			if saved := before - len(data); saved > 4096 {
-				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %.1f MB de som/fonte embutido removido (o PS2 roda sem som)", rel, float64(saved)/(1<<20)))
+				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %.1f MB de video/fonte embutido removido", rel, float64(saved)/(1<<20)))
 			}
 		}
 		if ext := strings.ToLower(filepath.Ext(p)); ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".css" || ext == ".json" {
@@ -260,6 +364,13 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 				st.Images++
 			}
 		}
+		if curOpts.minify && isText {
+			before := len(data)
+			data = minifyCode(data, ext)
+			if before-len(data) > 1024 {
+				log(fmt.Sprintf("  compactado %s: %d -> %d KB", rel, before>>10, len(data)>>10))
+			}
+		}
 		entries = append(entries, &pakEntry{name: rel, kind: 0, data: data})
 		st.Files++
 		log(fmt.Sprintf("  arquivo %-40s %d bytes", rel, len(data)))
@@ -276,12 +387,25 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 	var buf bytes.Buffer
 	buf.Write(make([]byte, 128))
 	offs := make([]uint32, len(entries))
+	seen := map[string]uint32{} // arquivos/imagens/sons repetidos ficam uma vez so no pacote
 	for i, e := range entries {
+		key := ""
+		if len(e.data) >= 256 {
+			key = fmt.Sprintf("%d:%d:%x", e.kind, len(e.data), fnvSum(e.data))
+			if o, ok := seen[key]; ok && bytes.Equal(buf.Bytes()[o:int(o)+len(e.data)], e.data) {
+				offs[i] = o
+				st.Deduped++
+				continue
+			}
+		}
 		for buf.Len()%128 != 0 {
 			buf.WriteByte(0)
 		}
 		offs[i] = uint32(buf.Len())
 		buf.Write(e.data)
+		if key != "" {
+			seen[key] = offs[i]
+		}
 	}
 	for buf.Len()%16 != 0 {
 		buf.WriteByte(0)
@@ -296,6 +420,12 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 		w32(e.kind)
 		w32(offs[i])
 		w32(uint32(len(e.data)))
+		if e.kind == 2 {
+			w32(e.w)
+			w32(e.h)
+			w32(e.dw)
+			w32(e.dh)
+		}
 		if e.kind == 1 {
 			w32(e.w)
 			w32(e.h)
@@ -316,6 +446,7 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 	return out, st, nil
 }
 
+var embeddedAudio = regexp.MustCompile(`data:audio/(?:mpeg|mp3|ogg|wav|wave|x-wav|vnd\.wave|vorbis)(?:;[A-Za-z0-9=.-]+)*;base64,[A-Za-z0-9+/]+=*`)
 var embeddedMedia = regexp.MustCompile(`data:((?:audio|video|font)/[A-Za-z0-9.+-]+|application/(?:x-)?font-[A-Za-z0-9.+-]+);base64,[A-Za-z0-9+/=]+`)
 
 // detectWebGL decide se o jogo usa WebGL. ps2.json "webgl": true/false forca; "auto" (padrao) procura

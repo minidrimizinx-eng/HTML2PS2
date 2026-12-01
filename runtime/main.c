@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <math.h>
+#include <stddef.h>
 #include "backend.h"
 #include "qjs/quickjs.h"
 #include "font.h"
@@ -33,7 +34,7 @@
 /*------------------------------------------------------------------*/
 typedef struct {
     char    *name;
-    uint32_t kind;          /* 0 = arquivo, 1 = imagem */
+    uint32_t kind;          /* 0 = arquivo, 1 = imagem, 2 = som (IMA ADPCM) */
     uint32_t off, size;
     uint32_t w, h, dw, dh, stride;  /* imagem: tamanho logico, tamanho dos dados, stride */
     uint32_t flags, avg;            /* flags&1 = opaca ; avg = cor media 0xRRGGBB */
@@ -57,6 +58,9 @@ static int pak_parse(void){
         uint32_t nl = rd32(p); p += 4;
         ents[i].name = (char*)malloc(nl+1); memcpy(ents[i].name, p, nl); ents[i].name[nl] = 0; p += nl;
         ents[i].kind = rd32(p); ents[i].off = rd32(p+4); ents[i].size = rd32(p+8); p += 12;
+        if(ents[i].kind == 2){   /* som: taxa, canais, quadros, quadros por bloco */
+            ents[i].w = rd32(p); ents[i].h = rd32(p+4); ents[i].dw = rd32(p+8); ents[i].dh = rd32(p+12); p += 16;
+        }
         if(ents[i].kind == 1){
             ents[i].w = rd32(p); ents[i].h = rd32(p+4); ents[i].dw = rd32(p+8);
             ents[i].dh = rd32(p+12); ents[i].stride = rd32(p+16);
@@ -86,7 +90,7 @@ static PakEntry *pak_find(const char *name){
 /*------------------------------------------------------------------*/
 /* Texturas                                                          */
 /*------------------------------------------------------------------*/
-typedef struct { int be; int w, h; float sx, sy; void *own; const unsigned char *px; int dw, dh, stride; } Tex;
+typedef struct { int be; int w, h; float sx, sy; void *own; const unsigned char *px; int dw, dh, stride, b16; } Tex;
 #define MAX_TEX 4096
 static Tex texs[MAX_TEX];
 static int ntex = 0;
@@ -99,7 +103,7 @@ static int tex_add2(int be, int w, int h, int dw, int dh, void *own, const unsig
     if(id < 0){ if(ntex >= MAX_TEX) return -1; id = ntex++; }
     texs[id].be = be; texs[id].w = w; texs[id].h = h;
     texs[id].sx = (float)dw / (float)w; texs[id].sy = (float)dh / (float)h; texs[id].own = own;
-    texs[id].px = px ? px : (const unsigned char*)own; texs[id].dw = dw; texs[id].dh = dh; texs[id].stride = stride ? stride : ((dw + 7) & ~7);
+    texs[id].px = px ? px : (const unsigned char*)own; texs[id].dw = dw; texs[id].dh = dh; texs[id].stride = stride ? stride : ((dw + 7) & ~7); texs[id].b16 = 0;
     return id;
 }
 
@@ -183,6 +187,11 @@ static inline void sw_blend(int x, int y, float r, float g, float b, float a){
 static void sw_texel(const Tex *t, int x, int y, int rep, float *o){
     if(rep){ x = ((x % t->dw) + t->dw) % t->dw; y = ((y % t->dh) + t->dh) % t->dh; }
     else { if(x < 0) x = 0; if(y < 0) y = 0; if(x >= t->dw) x = t->dw-1; if(y >= t->dh) y = t->dh-1; }
+    if(t->b16){   /* RGBA 5551 */
+        const unsigned char *q = t->px + ((size_t)y*t->stride + x)*2; unsigned v = q[0] | (q[1] << 8);
+        o[0] = (float)((v & 31) * 255 / 31); o[1] = (float)(((v >> 5) & 31) * 255 / 31); o[2] = (float)(((v >> 10) & 31) * 255 / 31); o[3] = (v & 0x8000) ? 255.f : 0.f;
+        return;
+    }
     const unsigned char *p = t->px + ((size_t)y*t->stride + x)*4;
     o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; o[3] = p[3];
 }
@@ -218,13 +227,14 @@ static void sw_raster(const float *xy, const float col[3][4], const float *uv, c
         } else sw_blend(x, y, c4[0], c4[1], c4[2], c4[3]/255.f);
     }
 }
+static int st_tris = 0, st_quads = 0, st_t3d = 0, st_last[3];   /* estatisticas do quadro (diagnostico) */
 static void R_tri(const float *xy, const unsigned char *c){
-    if(!sw_on){ be_tri(xy, c); return; }
+    if(!sw_on){ st_tris++; be_tri(xy, c); return; }
     float col[3][4]; for(int k=0;k<3;k++) for(int i=0;i<4;i++) col[k][i] = c[k*4+i];
     sw_raster(xy, col, NULL, NULL, 0);
 }
 static void R_texquad(int tid, const float *xy, const float *uv, const unsigned char *rgba, int flags){
-    if(!sw_on){ be_texquad(texs[tid].be, xy, uv, rgba, flags); return; }
+    if(!sw_on){ st_quads++; be_texquad(texs[tid].be, xy, uv, rgba, flags); return; }
     const Tex *t = &texs[tid]; if(!t->px) return;
     float col[3][4]; for(int k=0;k<3;k++) for(int i=0;i<4;i++) col[k][i] = rgba[i];
     float u0=uv[0],v0=uv[1],u1=uv[2],v1=uv[3];
@@ -233,7 +243,7 @@ static void R_texquad(int tid, const float *xy, const float *uv, const unsigned 
     sw_raster(a, col, ua, t, flags); sw_raster(b, col, ub, t, flags);
 }
 static void R_tris3d(const float *v, int n, int tid, int flags){
-    if(!sw_on){ be_tris3d(v, n, tid >= 0 ? texs[tid].be : -1, flags); return; }
+    if(!sw_on){ st_t3d += n; be_tris3d(v, n, tid >= 0 ? texs[tid].be : -1, flags); return; }
     const Tex *t = tid >= 0 && texs[tid].px ? &texs[tid] : NULL;
     for(int i=0;i<n;i++){
         const float *q = v + i*30; float xy[6], col[3][4], uv[6];
@@ -425,7 +435,8 @@ FN(n_allZero){
 /* memoria: [KB em uso pelo malloc, KB do heap reservado, KB do QuickJS] */
 FN(n_mem){
     struct mallinfo mi = mallinfo();
-    JSMemoryUsage mu; JS_ComputeMemoryUsage(rt, &mu);
+    JSMemoryUsage mu; memset(&mu, 0, sizeof mu);
+    if(!(argc > 0 && JS_ToBool(c, argv[0]))) JS_ComputeMemoryUsage(rt, &mu);   /* mem(true) = rapido, sem percorrer o heap do JS */
     JSValue a = JS_NewArray(c);
     JS_SetPropertyUint32(c, a, 0, JS_NewInt32(c, mi.uordblks / 1024));
     JS_SetPropertyUint32(c, a, 1, JS_NewInt32(c, mi.arena / 1024));
@@ -453,6 +464,10 @@ FN(n_readText){
 FN(n_readBin){
     const char *s = JS_ToCString(c, argv[0]); if(!s) return JS_NULL;
     PakEntry *e = pak_find(s); JS_FreeCString(c, s);
+    if(e && e->kind == 2){   /* som convertido: devolve um marcador que o decodeAudioData reconhece */
+        char m[300]; int n = snprintf(m, sizeof m, "H2PSND%s", e->name);
+        return JS_NewArrayBufferCopy(c, (const uint8_t*)m, n > 299 ? 299 : n);
+    }
     if(!e || e->kind != 0) return JS_NULL;
     return JS_NewArrayBufferCopy(c, pak + e->off, e->size);
 }
@@ -517,9 +532,10 @@ FN(n_image){
     PakEntry *e = pak_find(s); JS_FreeCString(c, s);
     if(!e || e->kind != 1) return JS_NULL;
     if(e->tex < 0){
-        int be = be_tex_new(e->dw, e->dh, e->stride, pak + e->off);
+        int be = (e->flags & 2) ? be_tex_new16(e->dw, e->dh, e->stride, pak + e->off) : be_tex_new(e->dw, e->dh, e->stride, pak + e->off);
         if(be < 0) return JS_NULL;
         e->tex = tex_add2(be, e->w, e->h, e->dw, e->dh, NULL, pak + e->off, e->stride);
+        if(e->tex >= 0) texs[e->tex].b16 = (e->flags & 2) ? 1 : 0;
     }
     JSValue a = JS_NewArray(c);
     JS_SetPropertyUint32(c,a,0,JS_NewInt32(c,e->tex));
@@ -1280,7 +1296,7 @@ FN(n_present){
     set_scissor(scr_clip);
     return JS_UNDEFINED;
 }
-FN(n_frameEnd){ be_end(); return JS_UNDEFINED; }
+FN(n_frameEnd){ st_last[0] = st_tris; st_last[1] = st_quads; st_last[2] = st_t3d; st_tris = st_quads = st_t3d = 0; be_end(); return JS_UNDEFINED; }
 
 FN(n_pad){
     int b=0,lx=128,ly=128,rx=128,ry=128;
@@ -1331,8 +1347,22 @@ FN(n_load){
     JSValue s = JS_NewStringLen(c, d, len); free(d); return s;
 }
 FN(n_gc){ JS_RunGC(rt); return JS_UNDEFINED; }
+/* stats() -> [triangulos, sprites, triangulos 3D do ultimo quadro, texturas vivas, KB de texturas proprias] */
+FN(n_stats){
+    int nt = 0; size_t kb = 0;
+    for(int i = 0; i < ntex; i++) if(texs[i].be >= 0){ nt++; if(texs[i].own) kb += (size_t)texs[i].stride * texs[i].dh * 4; }
+    JSValue a = JS_NewArray(c);
+    for(int i = 0; i < 3; i++) JS_SetPropertyUint32(c, a, i, JS_NewInt32(c, st_last[i]));
+    JS_SetPropertyUint32(c, a, 3, JS_NewInt32(c, nt));
+    JS_SetPropertyUint32(c, a, 4, JS_NewInt32(c, (int)(kb / 1024)));
+    return a;
+}
+FN(n_setFps){ be_set_fps(argi(argv, 0)); return JS_UNDEFINED; }
+FN(n_setGC){ int kb = argi(argv, 0); if(kb >= 256) JS_SetGCThreshold(rt, (size_t)kb * 1024); return JS_UNDEFINED; }
 static int reload_flag = 0;
 FN(n_reload){ reload_flag = 1; return JS_UNDEFINED; }
+
+#include "audio.c"
 
 static const JSCFunctionListEntry n_funcs[] = {
     JS_CFUNC_DEF("screenSize", 0, n_screen),
@@ -1382,6 +1412,26 @@ static const JSCFunctionListEntry n_funcs[] = {
     JS_CFUNC_DEF("load", 1, n_load),
     JS_CFUNC_DEF("gc", 0, n_gc),
     JS_CFUNC_DEF("reload", 0, n_reload),
+    JS_CFUNC_DEF("sndLoad", 1, n_sndLoad),
+    JS_CFUNC_DEF("sndF32", 3, n_sndF32),
+    JS_CFUNC_DEF("sndWav", 1, n_sndWav),
+    JS_CFUNC_DEF("sndFree", 1, n_sndFree),
+    JS_CFUNC_DEF("sndInfo", 1, n_sndInfo),
+    JS_CFUNC_DEF("sndRead", 2, n_sndRead),
+    JS_CFUNC_DEF("vPlay", 9, n_vPlay),
+    JS_CFUNC_DEF("vOsc", 4, n_vOsc),
+    JS_CFUNC_DEF("vSet", 4, n_vSet),
+    JS_CFUNC_DEF("vLoop", 2, n_vLoop),
+    JS_CFUNC_DEF("vStop", 1, n_vStop),
+    JS_CFUNC_DEF("vPause", 2, n_vPause),
+    JS_CFUNC_DEF("vPos", 1, n_vPos),
+    JS_CFUNC_DEF("auMaster", 1, n_auMaster),
+    JS_CFUNC_DEF("auInfo", 0, n_auInfo),
+    JS_CFUNC_DEF("auStart", 1, n_auStart),
+    JS_CFUNC_DEF("auErr", 0, n_auErr),
+    JS_CFUNC_DEF("setFps", 1, n_setFps),
+    JS_CFUNC_DEF("setGC", 1, n_setGC),
+    JS_CFUNC_DEF("stats", 0, n_stats),
 };
 
 /* modulos ES (import ... from './x.js') lidos do GAME.PAK */
@@ -1436,6 +1486,7 @@ static void js_teardown(void){
     for(int i=0;i<MAX_CANVAS;i++){ free(cvs[i].p); free(cvs[i].vp); memset(&cvs[i], 0, sizeof(Canvas)); }
     for(int i=0;i<ntex;i++) if(texs[i].be >= 0 && texs[i].own && i != font_tex){ be_tex_free(texs[i].be); free(texs[i].own); texs[i].be = -1; texs[i].own = NULL; }
     target = -1;
+    au_stop_all();
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 }

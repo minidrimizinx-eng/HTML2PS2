@@ -15,6 +15,9 @@
 #include <dmaKit.h>
 #include <debug.h>
 #include <ee_debug.h>
+#include <audsrv.h>
+#include <sbv_patches.h>
+#include "audsrv_irx.h"
 #include "backend.h"
 
 static GSGLOBAL *gs;
@@ -90,8 +93,12 @@ static int crash_handler(EE_RegFrame *f){
 /* watchdog: se nenhum quadro for desenhado por 20 s, mostra o aviso (em vez de congelar) */
 static volatile int wd_tid = -1, wd_stall = 0; static volatile unsigned int wd_last = 0;
 static unsigned char wd_stack[16384] __attribute__((aligned(16)));
+static volatile int au_tid = -1;
+static volatile unsigned int vbl_count = 0;
 static s32 wd_vblank(s32 cause){
     (void)cause;
+    vbl_count++;
+    if(au_tid >= 0) iWakeupThread(au_tid);
     if(video_on && !text_on && !wd_pause && !crashing){
         if(wd_frames != wd_last){ wd_last = wd_frames; wd_stall = 0; }
         else if(++wd_stall == 60 * 20 && wd_tid >= 0) iWakeupThread(wd_tid);
@@ -177,6 +184,11 @@ void be_begin(int r, int g, int b){
     skip_draw = 0;
     gsKit_clear(gs, GS_SETREG_RGBAQ(r, g, b, 0x80, 0x00));
     gsKit_set_primalpha(gs, BLEND_NORMAL, 0);
+    {   /* texturas 16 bits: bit A = 0 -> transparente, 1 -> opaca */
+        u64 *p = gsKit_heap_alloc(gs, 1, 16, GIF_AD);
+        p[0] = GIF_TAG_AD(1); p[1] = GIF_AD;
+        p[2] = GS_SETREG_TEXA(0x00, 0, 0x80); p[3] = GS_TEXA;
+    }
     if(zbuf_on){
         /* com Z-buffer ligado: Z volta ao fundo todo quadro e o 2D desenha sem teste de Z.
            (sem isto, jogos WebGL 2D que nunca limpam o depth ficavam com a tela preta) */
@@ -185,9 +197,18 @@ void be_begin(int r, int g, int b){
         set_zmask(0);
     }
 }
+static int fps_div = 1;
+static unsigned int last_flip = 0;
+void be_set_fps(int fps){ fps_div = fps >= 55 ? 1 : fps >= 28 ? 2 : 3; }
 void be_end(void){
     gsKit_queue_exec(gs);
+    /* fps fixo: so espera o que falta para completar fps_div quadros de video desde a ultima troca.
+       Se o quadro ja passou do tempo, troca no proximo vblank (nao perde mais um quadro inteiro). */
+    if(fps_div > 1 && wd_tid >= 0){
+        while((int)(vbl_count - last_flip) < fps_div - 1) gsKit_vsync_wait();
+    }
     gsKit_sync_flip(gs);
+    last_flip = vbl_count;
     wd_frames++;
     gsKit_TexManager_nextFrame(gs);
 }
@@ -225,6 +246,11 @@ int be_tex_new(int w, int h, int stride, void *pixels){
         return i;
     }
     return -1;
+}
+int be_tex_new16(int w, int h, int stride, void *pixels){
+    int id = be_tex_new(w, h, stride, pixels);
+    if(id >= 0) tex[id].t.PSM = GS_PSM_CT16;
+    return id;
 }
 void be_tex_free(int id){
     if(id < 0 || id >= MAXT || !tex[id].used) return;
@@ -439,3 +465,72 @@ char *be_load(const char *key, size_t *len){
     if(fread(d, 1, n, f) != (size_t)n){ fclose(f); free(d); return NULL; }
     fclose(f); d[n] = 0; *len = n; return d;
 }
+
+/* ---------------- audio (audsrv) ---------------- */
+static int au_sema = -1, au_under = 0, au_ring = 0, au_target = 0;
+static void (*au_fn)(short *, int) = NULL;
+static short au_buf[2 * 2048] __attribute__((aligned(64)));
+static unsigned char au_stack[16384] __attribute__((aligned(16)));
+static void au_thread(void *arg){
+    (void)arg;
+    for(;;){
+        SleepThread();
+        if(!au_fn) continue;
+        int avail = audsrv_available();
+        if(avail <= 0) continue;
+        int queued = au_ring - avail;
+        if(queued < 64) au_under++;
+        int bytes = au_target - queued;
+        if(bytes > avail) bytes = avail;
+        if(bytes > (int)sizeof(au_buf)) bytes = sizeof(au_buf);
+        bytes &= ~3;
+        if(bytes < 64) continue;
+        WaitSema(au_sema);
+        au_fn(au_buf, bytes / 4);
+        SignalSema(au_sema);
+        audsrv_play_audio((const char*)au_buf, bytes);
+    }
+}
+static char au_err[96] = "";
+const char *be_audio_error(void){ return au_err; }
+int be_audio_start(int rate, void (*render)(short *out, int frames)){
+    int ret = 0;
+    if(au_tid >= 0){ au_fn = render; return 1; }
+    static int tried = 0;
+    if(tried) return 0;
+    tried = 1;
+    sbv_patch_enable_lmb();               /* LoadModuleBuffer: a LOADFILE da ROM nao tem */
+    int id = SifLoadModule("rom0:LIBSD", 0, NULL);
+    if(id < 0){
+        id = SifExecModuleBuffer((void*)freesd_irx, sizeof(freesd_irx), 0, NULL, &ret);
+        if(id < 0 || ret == 1){ snprintf(au_err, sizeof au_err, "LIBSD/freesd nao carregou (%d)", id); be_log("audio: "); be_log(au_err); be_log("\n"); return 0; }
+    }
+    id = SifExecModuleBuffer((void*)audsrv_irx, sizeof(audsrv_irx), 0, NULL, &ret);
+    if(id < 0 || ret == 1){ snprintf(au_err, sizeof au_err, "audsrv.irx nao carregou (%d, %d)", id, ret); be_log("audio: "); be_log(au_err); be_log("\n"); return 0; }
+    int e = audsrv_init();
+    if(e != 0){ snprintf(au_err, sizeof au_err, "audsrv_init falhou (%d)", e); be_log("audio: "); be_log(au_err); be_log("\n"); return 0; }
+    struct audsrv_fmt_t f; f.freq = rate; f.bits = 16; f.channels = 2;
+    if(audsrv_set_format(&f) != 0){ snprintf(au_err, sizeof au_err, "formato %d Hz nao suportado", rate); be_log("audio: formato nao suportado\n"); return 0; }
+    audsrv_set_volume(MAX_VOLUME);
+    int feed = ((512 * rate) / 48000) * 4;
+    au_ring = feed * 10;
+    au_target = (rate * 4) * 70 / 1000;          /* ~70 ms na fila */
+    if(au_target > au_ring - feed) au_target = au_ring - feed;
+    ee_sema_t sm; memset(&sm, 0, sizeof sm); sm.init_count = 1; sm.max_count = 1;
+    au_sema = CreateSema(&sm);
+    if(au_sema < 0) return 0;
+    au_fn = render;
+    ee_thread_status_t st; int pr = 64;
+    if(ReferThreadStatus(GetThreadId(), &st) >= 0) pr = st.current_priority;
+    ee_thread_t t; memset(&t, 0, sizeof(t));
+    t.func = (void*)au_thread; t.stack = au_stack; t.stack_size = sizeof(au_stack);
+    t.gp_reg = &_gp; t.initial_priority = pr - 1;
+    int tid = CreateThread(&t);
+    if(tid < 0) return 0;
+    StartThread(tid, NULL);
+    au_tid = tid;
+    return 1;
+}
+void be_audio_lock(void){ if(au_sema >= 0) WaitSema(au_sema); }
+void be_audio_unlock(void){ if(au_sema >= 0) SignalSema(au_sema); }
+int be_audio_underruns(void){ return au_under; }
