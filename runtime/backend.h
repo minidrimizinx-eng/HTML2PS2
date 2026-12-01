@@ -37,7 +37,7 @@ int    be_tex_new16(int w, int h, int stride, void *pixels);
 int    be_pad(int port, int *buttons, int *lx, int *ly, int *rx, int *ry);
 double be_now_ms(void);
 void   be_log(const char *s);
-#define H2P_VERSION "v2.0 NEXT"
+#define H2P_VERSION "v2.1 NEXT"
 void   be_fatal(const char *msg);      /* mostra o erro na tela e para */
 void   be_stage(const char *s);        /* etapa atual (aparece na tela de travamento) */
 void   be_busy(int on);                /* 1 = trabalho longo esperado (pausa o watchdog) */

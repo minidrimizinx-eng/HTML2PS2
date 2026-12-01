@@ -1455,6 +1455,18 @@ static JSModuleDef *mod_loader(JSContext *c, const char *name, void *opaque){
 static void fatal_screen(const char *msg){ be_fatal(msg); }
 
 static JSValue frame_fn;
+/* v2.1: promessas rejeitadas sem tratamento -> evento 'unhandledrejection' (JS: __h2p_rej) */
+static void rej_tracker(JSContext *c, JSValueConst promise, JSValueConst reason, JS_BOOL handled, void *op){
+    JSValue g = JS_GetGlobalObject(c);
+    JSValue f = JS_GetPropertyStr(c, g, "__h2p_rej");
+    if(JS_IsFunction(c, f)){
+        JSValue args[3] = { JS_DupValue(c, promise), JS_DupValue(c, reason), JS_NewBool(c, handled) };
+        JSValue r = JS_Call(c, f, g, 3, args);
+        JS_FreeValue(c, r);
+        for(int i=0;i<3;i++) JS_FreeValue(c, args[i]);
+    }
+    JS_FreeValue(c, f); JS_FreeValue(c, g);
+}
 static void js_init(void){
     rt = JS_NewRuntime();
     /* pilha da thread principal: 6 MB no PS2 (link: _stack_size). O QuickJS gera
@@ -1469,12 +1481,15 @@ static void js_init(void){
        isso duplicava o .js varias vezes na memoria */
     JS_SetStripInfo(rt, JS_STRIP_SOURCE);
     JS_SetModuleLoaderFunc(rt, NULL, mod_loader, NULL);
+    JS_SetHostPromiseRejectionTracker(rt, rej_tracker, NULL);
     ctx = JS_NewContext(rt);
     JSValue g = JS_GetGlobalObject(ctx);
     JSValue n = JS_NewObject(ctx);
     JS_SetPropertyFunctionList(ctx, n, n_funcs, sizeof(n_funcs)/sizeof(n_funcs[0]));
     JS_SetPropertyStr(ctx, g, "__ps2", n);
+    /* obs.: JS_STRIP_DEBUG no prelude economizaria ~300 KB, mas trava o QuickJS no EE (testado na v2.1) */
     JSValue r = JS_Eval(ctx, prelude_js, strlen(prelude_js), "prelude.js", JS_EVAL_TYPE_GLOBAL);
+    JS_SetStripInfo(rt, JS_STRIP_SOURCE);
     if(JS_IsException(r)){ dump_error(ctx); fatal_screen("[html2ps2] erro no prelude"); }
     JS_FreeValue(ctx, r);
     frame_fn = JS_GetPropertyStr(ctx, g, "__h2p_frame");

@@ -161,9 +161,9 @@ function DOMMatrix(init) {
   this.a = m[0]; this.b = m[1]; this.c = m[2]; this.d = m[3]; this.e = m[4]; this.f = m[5];
 }
 Object.defineProperties(DOMMatrix.prototype, {
-  m11: { get: function () { return this.a; } }, m12: { get: function () { return this.b; } }, m21: { get: function () { return this.c; } },
-  m22: { get: function () { return this.d; } }, m41: { get: function () { return this.e; } }, m42: { get: function () { return this.f; } },
-  is2D: { get: function () { return true; } }, isIdentity: { get: function () { return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0; } }
+  m11: { configurable: true, get: function () { return this.a; } }, m12: { configurable: true, get: function () { return this.b; } }, m21: { configurable: true, get: function () { return this.c; } },
+  m22: { configurable: true, get: function () { return this.d; } }, m41: { configurable: true, get: function () { return this.e; } }, m42: { configurable: true, get: function () { return this.f; } },
+  is2D: { configurable: true, get: function () { return true; } }, isIdentity: { configurable: true, get: function () { return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0; } }
 });
 DOMMatrix.prototype._arr = function () { return [this.a, this.b, this.c, this.d, this.e, this.f]; };
 DOMMatrix.prototype.multiply = function (o) { return new DOMMatrix(__mmul(this._arr(), o._arr ? o._arr() : [o.a, o.b, o.c, o.d, o.e, o.f])); };

@@ -20,7 +20,7 @@ import (
 //go:embed runtime.elf
 var runtimeELF []byte
 
-const version = "2.0 NEXT"
+const version = "2.1 NEXT"
 
 func pause() {
 	if runtime.GOOS == "windows" && os.Getenv("PROMPT") == "" {

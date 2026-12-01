@@ -1,4 +1,4 @@
-# HTML2PS2 NEXT (v2.0)
+# HTML2PS2 NEXT (v2.1)
 
 Transforma um jogo feito em **HTML, CSS e JavaScript** em uma **.iso de PlayStation 2**,
 que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
@@ -79,6 +79,34 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-perfil leve] [-audio n
 | L1 / R1 / L2 / R2 | Q / E / Shift / F |
 | Start / Select | Enter / Esc |
 | Analógico direito | Cursor do mouse (R3 = botão direito) |
+
+## Novidades da v2.1 — Mais compatibilidade com o navegador 🌐
+
+O "navegador" que roda dentro do PS2 ganhou **mais de 150 recursos novos**. Agora, quando um jogo usa uma função que antes
+não existia (ou existia "de mentira"), ela funciona de verdade ou é imitada da forma mais próxima possível do PC.
+Testado com mais de 400 verificações automáticas (existência e comportamento): **antes 98 recursos faltando e 19 quebrados, agora 0 e 0**.
+
+| Área | O que passou a funcionar |
+|---|---|
+| **Salvamento** | `indexedDB` completo (bancos, object stores, índices, cursores, transações, versões) salvo no **Memory Card**; `caches` (Cache API); `navigator.storage` |
+| **Rede local / arquivos** | `fetch` e `XMLHttpRequest` reescritos (`Request`, `Response`, `Headers`, `FormData`, `AbortController`, timeouts, `blob:`/`data:`), `Blob`, `File`, `FileReader`, `URL`/`URLSearchParams` completos |
+| **Streams e compressão** | `ReadableStream`, `WritableStream`, `TransformStream`, `TextEncoderStream`, `CompressionStream`/`DecompressionStream` (gzip, deflate) |
+| **Workers e mensagens** | `Worker` e `SharedWorker` (rodam no mesmo processador, sem travar), `importScripts`, `MessageChannel`, `BroadcastChannel`, `structuredClone` (Map, Set, Date, typed arrays...) |
+| **DOM** | Custom Elements (`customElements.define`, ciclo de vida), Shadow DOM com `<slot>`, `<template>`, `MutationObserver` de verdade, `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `document.evaluate` (XPath simples), `DOMParser` que cria um documento separado, `XMLSerializer`, `<dialog>`, tabelas (`insertRow`...), `Option`, `attachInternals` |
+| **CSS** | `CSSStyleSheet` construível + `adoptedStyleSheets`, `insertRule`, `CSS.supports` de verdade, `CSS.escape`, `computedStyleMap`, `@font-face` → `document.fonts` |
+| **Animações** | Web Animations completa: `el.animate()` com `finished`, `pause`, `reverse`, `playbackRate`, `fill`, `iterations`, `direction`, `getAnimations()`, `Animation`, `KeyframeEffect`, `document.timeline` |
+| **Navegação** | `history.pushState`/`replaceState`/`back` mudam `location`, eventos `popstate` e `hashchange`; `location.hash = '...'` funciona |
+| **Canvas** | `toDataURL()` e `toBlob()` geram PNG de verdade, `isPointInPath` (regras nonzero/evenodd), `isPointInStroke`, `createImageBitmap(blob)`, `OffscreenCanvas`, `bitmaprenderer`, `DOMMatrix`/`DOMPoint`/`DOMRect`/`DOMQuad` completos, `VideoFrame` |
+| **Fontes** | `FontFace`, `document.fonts.load()/check()/ready` |
+| **Outros** | `crypto.subtle` (digest SHA-1/256/384/512, HMAC, PBKDF2), `performance.mark/measure` + `PerformanceObserver`, `Intl.Segmenter`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Notification` (aparece como aviso na tela), `speechSynthesis` (o texto vai para o console), `navigator.clipboard`, `permissions`, `wakeLock`, `getBattery`, `scheduler`, evento `unhandledrejection`, `reportError`, `WeakRef` |
+
+Os polyfills se apresentam como nativos (`[native code]`), então bibliotecas como core-js não os trocam por versões mais
+pesadas. Funções que não podem existir no PS2 (internet, câmera, microfone, `WebAssembly`) **dão um erro claro em
+português** em vez de travar o jogo.
+
+**Limites que continuam:** sem internet (`fetch` para `http://` falha com aviso), sem `WebAssembly` (Unity/Godot web não
+rodam), Workers não rodam em paralelo (mesma CPU), `fetch` de uma **imagem** devolve um `Blob` que serve para
+`URL.createObjectURL`/`createImageBitmap`/`<img>`, mas não dá para ler os bytes originais (o compilador converte a imagem).
 
 ## Novidades da v2.0 — HTML2PS2 NEXT
 

@@ -621,41 +621,7 @@ G.DOMParser = function () { this.parseFromString = function (s) { var f = parseH
 G.CSS = { supports: function () { return false; }, escape: function (s) { return String(s).replace(/[^\w-]/g, '\\$&'); } };
 G.Worker = function () { throw new Error('Web Workers nao sao suportados no PS2'); };
 G.WebSocket = function () { throw new Error('Sem rede no PS2'); };
-G.XMLHttpRequest = function () {
-  var x = this; x.readyState = 0; x.status = 0; x.responseText = ''; x.response = null; x.responseType = ''; x.onload = null; x.onreadystatechange = null; x.onerror = null;
-  x.open = function (m, url) { x._url = url; x.readyState = 1; };
-  x.setRequestHeader = function () {}; x.overrideMimeType = function () {}; x.getAllResponseHeaders = function () { return ''; }; x.getResponseHeader = function () { return null; };
-  x.addEventListener = function (t, f) { x['on' + t] = f; }; x.abort = function () {};
-  x.send = function () {
-    var p = resolvePath(x._url, __docBase);
-    setTimeout(function () {
-      var ok = N.exists(p);
-      x.readyState = 4; x.status = ok ? 200 : 404; x.statusText = ok ? 'OK' : 'Not Found';
-      if (ok) {
-        if (x.responseType === 'arraybuffer') x.response = N.readBin(p);
-        else { x.responseText = N.readText(p) || ''; x.response = x.responseType === 'json' ? JSON.parse(x.responseText) : x.responseText; }
-      }
-      if (x.onreadystatechange) x.onreadystatechange({ target: x });
-      if (ok && x.onload) x.onload({ target: x }); if (!ok && x.onerror) x.onerror({ target: x });
-      if (x.onloadend) x.onloadend({ target: x });
-    }, 0);
-  };
-};
-function Response(body, path) { this._b = body; this._p = path; this.ok = body !== null; this.status = this.ok ? 200 : 404; this.statusText = this.ok ? 'OK' : 'Not Found'; this.url = path; this.headers = { get: function () { return null; }, has: function () { return false; } }; }
-Response.prototype.text = function () { return Promise.resolve(N.readText(this._p) || ''); };
-Response.prototype.json = function () { var p = this._p; return new Promise(function (ok, bad) { try { ok(JSON.parse(N.readText(p))); } catch (e) { bad(e); } }); };
-Response.prototype.arrayBuffer = function () { return Promise.resolve(N.readBin(this._p)); };
-Response.prototype.blob = function () { var p = this._p; return Promise.resolve({ _path: p, size: 0, type: '' }); };
-Response.prototype.clone = function () { return new Response(this._b, this._p); };
-G.Response = Response;
-G.fetch = function (url) {
-  var p = resolvePath(typeof url === 'object' && url.url ? url.url : String(url), __docBase);
-  if (!N.exists(p)) {
-    if (/^https?:/i.test(String(url))) return Promise.reject(new TypeError('Failed to fetch (sem internet no PS2): ' + url));
-    return Promise.resolve(new Response(null, p));
-  }
-  return Promise.resolve(new Response(true, p));
-};
+/* XMLHttpRequest, Response e fetch: ver 25_compat_net.js (v2.1) */
 G.URL = G.URL || function (u, b) { this.href = String(u); this.pathname = this.href; this.searchParams = new G.URLSearchParams(''); this.toString = function () { return this.href; }; };
 var __blobs = {}, __blobN = 0;
 G.URL.createObjectURL = function (b) { if (b && b._path) return b._path; var u = 'blob:h2p/' + (++__blobN); __blobs[u] = b; return u; };
