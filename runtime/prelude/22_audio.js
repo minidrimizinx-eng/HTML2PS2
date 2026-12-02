@@ -360,6 +360,9 @@ function AudioContext(opts) {
   this.state = 'running'; this.onstatechange = null; this._lst = {};
   this.destination = new __ANode(this); this.destination.maxChannelCount = 2; this.destination.numberOfOutputs = 0;
   var self = this;
+  /* v2.1.1: como no Chrome, o contexto avisa 'statechange' logo depois de comecar a rodar (Tone.js /
+     standardized-audio-context esperam esse evento; sem ele Tone.start() nunca terminava) */
+  setTimeout(function () { if (self.state === 'running') self.dispatchEvent(new Event('statechange')); }, 0);
   this.listener = { positionX: new __AudioParam(this, 0), positionY: new __AudioParam(this, 0), positionZ: new __AudioParam(this, 0),
     forwardX: new __AudioParam(this, 0), forwardY: new __AudioParam(this, 0), forwardZ: new __AudioParam(this, -1),
     upX: new __AudioParam(this, 0), upY: new __AudioParam(this, 1), upZ: new __AudioParam(this, 0),

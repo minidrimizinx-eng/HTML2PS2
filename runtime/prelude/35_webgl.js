@@ -2,8 +2,7 @@
  * Vertex shader roda em JS (compilado de GLSL); a rasterizacao, o Z-buffer, a mistura (blend) e a
  * textura perspectiva-correta sao feitos pelo hardware do GS.
  */
-var __glFrame = 0;
-var __glOn = MANIFEST.webgl === true;   /* ps2.json "webgl" ou deteccao automatica */
+/* __glFrame e __glOn ficam em 33_webgl_base.js (fora do pedaco sob demanda) */
 
 var __GLENUM = {};
 ('DEPTH_BUFFER_BIT=100 STENCIL_BUFFER_BIT=400 COLOR_BUFFER_BIT=4000 POINTS=0 LINES=1 LINE_LOOP=2 LINE_STRIP=3 TRIANGLES=4 ' +
@@ -181,8 +180,8 @@ GLP.hint = function () {};
 GLP.commit = function () {};
 
 var __GL_EXT = {
-  OES_vertex_array_object: function (gl) { return { VERTEX_ARRAY_BINDING_OES: 0x85B5, createVertexArrayOES: function () { return gl.createVertexArray(); }, bindVertexArrayOES: function (v) { gl.bindVertexArray(v); }, deleteVertexArrayOES: function () {}, isVertexArrayOES: function (v) { return v instanceof WebGLVertexArrayObject; } }; },
-  ANGLE_instanced_arrays: function (gl) { return { VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE: 0x88FE, drawArraysInstancedANGLE: function (m, f, c, n) { gl.drawArraysInstanced(m, f, c, n); }, drawElementsInstancedANGLE: function (m, c, t, o, n) { gl.drawElementsInstanced(m, c, t, o, n); }, vertexAttribDivisorANGLE: function (i, d) { gl.vertexAttribDivisor(i, d); } }; },
+  OES_vertex_array_object: function (gl) { return { VERTEX_ARRAY_BINDING_OES: 0x85B5, createVertexArrayOES: function () { return GLP.createVertexArray.call(gl); }, bindVertexArrayOES: function (v) { GLP.bindVertexArray.call(gl, v); }, deleteVertexArrayOES: function (v) { if (GLP.deleteVertexArray) GLP.deleteVertexArray.call(gl, v); }, isVertexArrayOES: function (v) { return v instanceof WebGLVertexArrayObject; } }; },
+  ANGLE_instanced_arrays: function (gl) { return { VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE: 0x88FE, drawArraysInstancedANGLE: function (m, f, c, n) { GLP.drawArraysInstanced.call(gl, m, f, c, n); }, drawElementsInstancedANGLE: function (m, c, t, o, n) { GLP.drawElementsInstanced.call(gl, m, c, t, o, n); }, vertexAttribDivisorANGLE: function (i, d) { GLP.vertexAttribDivisor.call(gl, i, d); } }; },
   OES_element_index_uint: function () { return {}; },
   OES_standard_derivatives: function () { return { FRAGMENT_SHADER_DERIVATIVE_HINT_OES: 0x8B8B }; },
   OES_texture_float: function () { return {}; },
@@ -328,8 +327,8 @@ GLP.bindBuffer = function (t, b) {
   else if (t === 0x8892) this._abuf = b;
   else this._ubufs[t] = b;
 };
-GLP.bindBufferBase = function (t, i, b) { this.bindBuffer(t, b); };
-GLP.bindBufferRange = function (t, i, b) { this.bindBuffer(t, b); };
+GLP.bindBufferBase = function (t, i, b) { this.bindBuffer(t, b); if (t === 0x8A11) (this._ubo || (this._ubo = []))[i] = b ? { b: b, off: 0 } : null; };
+GLP.bindBufferRange = function (t, i, b, off) { this.bindBuffer(t, b); if (t === 0x8A11) (this._ubo || (this._ubo = []))[i] = b ? { b: b, off: off | 0 } : null; };
 GLP.bufferData = function (t, src, usage, srcOff, len) {
   var b = this._bufFor(t); if (!b) { this._seterr(0x502); return; }
   if (typeof src === 'number') { b._size = Math.max(0, src | 0); b._data = new Uint8Array(0); }
@@ -339,6 +338,7 @@ GLP.bufferData = function (t, src, usage, srcOff, len) {
     b._size = by.length;
     if (by.length > 65536 && N.allZero && N.allZero(by)) b._data = new Uint8Array(0);
     else { b._data = new Uint8Array(by.length); b._data.set(by); }
+    b._ver = (b._ver | 0) + 1;
   }
   b._views = {}; b._usage = usage;
 };
@@ -348,7 +348,7 @@ GLP.bufferSubData = function (t, off, src, srcOff, len) {
   if (srcOff !== undefined && src && src.BYTES_PER_ELEMENT) { var bpe = src.BYTES_PER_ELEMENT; by = by.subarray(srcOff * bpe, len ? (srcOff + len) * bpe : by.length); }
   if (off + by.length > b._size) { this._seterr(0x501); return; }
   __glBufGrow(b, off + by.length);
-  b._data.set(by, off);
+  b._data.set(by, off); b._ver = (b._ver | 0) + 1;
 };
 GLP.getBufferParameter = function (t, p) { var b = this._bufFor(t); if (!b) return null; return p === 0x8764 ? b._size : b._usage; };
 GLP.getBufferSubData = function (t, off, dst, dstOff, len) { var b = this._bufFor(t); if (!b) return; var by = __glBytes(dst); __glBufGrow(b, Math.min(b._size, off + by.length)); by.set(b._data.subarray(off, off + by.length)); };
@@ -458,7 +458,7 @@ GLP.getProgramParameter = function (p, n) {
     case 0x8B85: return p._sh.length;
     case 0x8B86: return p._ok ? p._ulist.length : 0;
     case 0x8B89: return p._ok ? p._L.attribs.length : 0;
-    case 0x8A36: return 0;
+    case 0x8A36: return p._ok ? this._blocksOf(p).length : 0;
     case 0x8C7F: return 0x8C8C;
     case 0x8C83: return 0;
   }
@@ -473,11 +473,99 @@ GLP.getAttribLocation = function (p, n) {
 };
 GLP.getActiveAttrib = function (p, i) { var a = p._ok && p._L.attribs[i]; return a ? new WebGLActiveInfo(a.n, 1, __glTypeEnum(a.t)) : null; };
 GLP.getActiveUniform = function (p, i) { var u = p._ok && p._ulist[i]; return u ? new WebGLActiveInfo(u.name, u.size, u.type) : null; };
-GLP.getUniformBlockIndex = function () { return 0xFFFFFFFF; };
-GLP.uniformBlockBinding = function () {};
-GLP.getActiveUniformBlockParameter = function () { return null; };
-GLP.getActiveUniformBlockName = function () { return null; };
-GLP.getActiveUniforms = function (p, idx, pname) { var self = this; return idx.map(function (i) { var u = p._ulist[i]; if (!u) return 0; return pname === 0x8A37 ? u.type : pname === 0x8A38 ? u.size : pname === 0x8A3A ? -1 : 0; }); };
+/* v2.1.1: uniform blocks (UBO, WebGL2 - Babylon.js e outros). Os campos do bloco viram uniforms comuns no
+   shader; a cada draw os dados do buffer ligado (layout std140) sao copiados para esses uniforms. */
+function __glStd140(fields, structs, pre, base, out) {
+  var al = function (t) {
+    if (__GLSL.isArrT(t) || structs[t]) return 16;
+    var n = __GLSL.ncomp(t) || 1, cr = __GLSL.matCR ? __GLSL.matCR(t) : null;
+    if (cr && /^mat/.test(t)) return 16;
+    return n === 1 ? 4 : n === 2 ? 8 : 16;
+  };
+  var sz = function (t) {
+    if (__GLSL.isArrT(t)) { var et = __GLSL.elemT(t); return __GLSL.arrN(t) * Math.ceil(sz(et) / 16) * 16; }
+    if (structs[t]) { var o = 0; structs[t].forEach(function (f) { o = Math.ceil(o / al(f.t)) * al(f.t) + sz(f.t); }); return Math.ceil(o / 16) * 16; }
+    if (/^mat/.test(t)) return __GLSL.matCR(t)[0] * 16;
+    return (__GLSL.ncomp(t) || 1) * 4;
+  };
+  var off = base;
+  fields.forEach(function (f) {
+    var t = f.t, a = al(t); off = Math.ceil(off / a) * a;
+    var et = __GLSL.isArrT(t) ? __GLSL.elemT(t) : t, cnt = __GLSL.isArrT(t) ? __GLSL.arrN(t) : 0;
+    if (structs[et]) {
+      var es = Math.ceil(sz(et) / 16) * 16;
+      for (var e = 0; e < Math.max(1, cnt); e++) __glStd140(structs[et], structs, pre + f.n + (cnt ? '[' + e + ']' : '') + '.', off + e * es, out);
+    } else {
+      var mat = /^mat/.test(et), cr = mat ? __GLSL.matCR(et) : [1, __GLSL.ncomp(et) || 1];
+      out.push({ n: pre + f.n, t: et, off: off, cnt: Math.max(1, cnt), stride: cnt ? Math.ceil(sz(et) / 16) * 16 : 0, C: cr[0], R: cr[1], cs: mat ? 16 : 0,
+        int: /^(int|uint|bool|ivec|uvec|bvec)/.test(et) });
+    }
+    off += sz(t);
+  });
+  return Math.ceil(off / 16) * 16;
+}
+GLP._blocksOf = function (p) {
+  if (!p._ok) return [];
+  if (p._blocks && p._blocksGen === p._lgen) return p._blocks;
+  var L = p._L, list = [], seen = {};
+  p._sh.forEach(function (s) { ((s._info && s._info.blocks) || []).forEach(function (b) {
+    if (seen[b.n]) return; seen[b.n] = 1;
+    var lay = []; var size = __glStd140(b.fields, L.structs, b.inst ? b.inst + '.' : '', 0, lay);
+    list.push({ n: b.n, inst: b.inst, lay: lay, size: size, bind: 0, key: null });
+  }); });
+  p._blocks = list; p._blocksGen = p._lgen;
+  return list;
+};
+GLP._syncUBO = function (p) {
+  var bl = this._blocksOf(p), U = this._ubo; if (!bl.length || !U) return;
+  for (var i = 0; i < bl.length; i++) {
+    var B = bl[i], bb = U[B.bind]; if (!bb || !bb.b) continue;
+    var buf = bb.b, d = buf._data, ver = buf._ver | 0;
+    if (B.key === buf && B.ver === ver && B.off === bb.off) continue;
+    B.key = buf; B.ver = ver; B.off = bb.off;
+    var dv = new DataView(d.buffer, d.byteOffset, d.byteLength), lim = d.byteLength;
+    for (var k = 0; k < B.lay.length; k++) {
+      var f = B.lay[k];
+      if (!f.loc || f.lgen !== p._lgen) { f.loc = this.getUniformLocation(p, f.n + (f.cnt > 1 || f.stride ? '[0]' : '')) || this.getUniformLocation(p, f.n); f.lgen = p._lgen; }
+      if (!f.loc) continue;
+      var vals = new Array(f.cnt * f.C * f.R), q = 0;
+      for (var e = 0; e < f.cnt; e++) for (var c = 0; c < f.C; c++) for (var r = 0; r < f.R; r++) {
+        var o = bb.off + f.off + e * f.stride + c * f.cs + r * 4;
+        vals[q++] = o + 4 <= lim ? (f.int ? dv.getInt32(o, true) : dv.getFloat32(o, true)) : 0;
+      }
+      this._setU(f.loc, vals);
+    }
+  }
+};
+GLP.getUniformBlockIndex = function (p, name) { var bl = this._blocksOf(p); for (var i = 0; i < bl.length; i++) if (bl[i].n === name) return i; return 0xFFFFFFFF; };
+GLP.uniformBlockBinding = function (p, i, b) { var B = this._blocksOf(p)[i]; if (B) { B.bind = b | 0; B.key = null; } };
+GLP.getActiveUniformBlockName = function (p, i) { var B = this._blocksOf(p)[i]; return B ? B.n : null; };
+GLP.getActiveUniformBlockParameter = function (p, i, pn) {
+  var B = this._blocksOf(p)[i]; if (!B) { this._seterr(0x501); return null; }
+  switch (pn) {
+    case 0x8A3F: return B.bind;
+    case 0x8A40: return B.size;
+    case 0x8A42: return B.lay.length;
+    case 0x8A43: var self = this; return new Uint32Array(B.lay.map(function (f) { return self._uindex(p, f.n); }));
+    case 0x8A44: case 0x8A46: return true;
+  }
+  return null;
+};
+GLP._uindex = function (p, n) { var l = p._ulist || []; for (var i = 0; i < l.length; i++) if (l[i].name === n || l[i].name === n + '[0]') return i; return 0xFFFFFFFF; };
+GLP.getUniformIndices = function (p, names) { var self = this; return names.map(function (n) { return self._uindex(p, n); }); };
+GLP.getActiveUniforms = function (p, idx, pname) {
+  var self = this, bl = this._blocksOf(p);
+  var where = function (u) { var nm = u.name.replace(/\[0\]$/, ''); for (var b = 0; b < bl.length; b++) for (var k = 0; k < bl[b].lay.length; k++) if (bl[b].lay[k].n === nm) return [b, bl[b].lay[k]]; return null; };
+  return idx.map(function (i) { var u = p._ulist[i]; if (!u) return 0;
+    if (pname === 0x8A37) return u.type; if (pname === 0x8A38) return u.size;
+    var w = where(u);
+    if (pname === 0x8A3A) return w ? w[0] : -1;
+    if (pname === 0x8A3B) return w ? w[1].off : -1;
+    if (pname === 0x8A3C) return w && w[1].stride ? w[1].stride : (w ? 0 : -1);
+    if (pname === 0x8A3D) return w && w[1].cs ? 16 : (w ? 0 : -1);
+    if (pname === 0x8A3E) return false;
+    return 0; });
+};
 GLP.getFragDataLocation = function () { return 0; };
 GLP.getUniformLocation = function (p, name) {
   if (!p || !p._ok) return null;
@@ -982,6 +1070,7 @@ GLP._drawEl = function (mode, count, type, offset, n) {
 GLP._draw = function (mode, first, count, idx, instances, eb, ibpe, ioff) {
   var p = this._prog;
   if (!p || !p._ok || count <= 0) return;
+  if (this._ubo) this._syncUBO(p);
   var cm = this._colorMask; if (!cm[0] && !cm[1] && !cm[2]) return;
   if (this._caps[0x0B71] && this._depthFunc === 0x200) return;
   var blend = this._blendMode(); if (!blend) return;

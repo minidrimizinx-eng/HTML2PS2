@@ -336,6 +336,7 @@ G.HTMLCanvasElement.prototype.transferControlToOffscreen = function () { this._o
 
 /* ---------- FontFace e document.fonts (FontFaceSet) ---------- */
 __subEvent('FontFaceSetLoadEvent', { fontfaces: [] });
+var __fontInfo = {};
 class FontFace {
   constructor(family, source, desc) {
     if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 argumentos sao obrigatorios");
@@ -354,11 +355,11 @@ class FontFace {
     if (document.fonts && document.fonts._s && document.fonts._s.has(this)) document.fonts._track(this);
     var self = this, src = String(this._src), urls = [], m, re = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
     while ((m = re.exec(src))) urls.push(m[2]);
-    var found = !urls.length || urls.some(function (u) { if (/^data:/i.test(u) || /^blob:/i.test(u) || /^local\(/i.test(u)) return true; try { return N.exists(resolvePath(u, __docBase)); } catch (e) { return false; } });
-    setTimeout(function () {
-      if (found) { self.status = 'loaded'; self._ok(self); }
-      else { self.status = 'error'; console.warn("FontFace '" + self.family + "': arquivo de fonte nao encontrado (" + urls.join(', ') + ')'); self._bad(new DOMException('A network error occurred.', 'NetworkError')); }
-    }, 0);
+    /* v2.1.1: arquivos de fonte (.ttf/.otf/.woff) nunca vao para o PS2 (o texto usa a fonte embutida),
+       entao a fonte SEMPRE "carrega". Na v2.1 isto rejeitava a promessa e jogos que esperam
+       document.fonts.load(...) / font.load() antes de comecar paravam com erro. */
+    if (urls.length && !__fontInfo[self.family]) { __fontInfo[self.family] = 1; N.log('[info] fonte "' + self.family + '" substituida pela fonte embutida do PS2'); }
+    setTimeout(function () { self.status = 'loaded'; self._ok(self); }, 0);
     return this.loaded;
   }
 }
@@ -415,6 +416,7 @@ document.fonts = new FontFaceSet();
 })();
 G.FontFaceSource = function () {};
 
+/*@chunk webcodecs*/
 /* ---------- VideoFrame (WebCodecs basico: so empacota imagens/canvas) ---------- */
 class VideoFrame {
   constructor(src, init) {
@@ -453,3 +455,6 @@ G.VideoFrame = VideoFrame;
   G[n] = C;
 });
 G.EncodedVideoChunk = G.EncodedAudioChunk = G.AudioData = function () { throw new DOMException('WebCodecs nao e suportado no PS2', 'NotSupportedError'); };
+/*@fimchunk*/
+__lazyDef('webcodecs', [[G,'VideoFrame'],[G,'AudioData'],[G,'EncodedAudioChunk'],[G,'EncodedVideoChunk'],[G,'VideoDecoder'],[G,'VideoEncoder'],[G,'AudioDecoder'],[G,'AudioEncoder'],[G,'ImageDecoder']]);
+

@@ -94,6 +94,7 @@ Node.prototype.cloneNode = function (deep) {
   else {
     n = document.createElement(this._tag);
     for (var k in this._attrs) n.setAttribute(k, this._attrs[k]);
+    if (this._st && this._st.length) n.style.cssText = this._st.cssText;
   }
   if (deep) for (var i = 0; i < this.childNodes.length; i++) n.appendChild(this.childNodes[i].cloneNode(true));
   return n;
@@ -250,8 +251,8 @@ Element.prototype._clsList = function () {
   if (this._cls === null) { var c = this._attrs['class']; this._cls = c ? c.trim().split(/\s+/) : []; }
   return this._cls;
 };
-Element.prototype.getAttribute = function (n) { n = String(n).toLowerCase(); var v = this._attrs[n]; return v === undefined ? null : v; };
-Element.prototype.hasAttribute = function (n) { return this._attrs[String(n).toLowerCase()] !== undefined; };
+Element.prototype.getAttribute = function (n) { n = String(n).toLowerCase(); if (n === 'style' && this._st && this._st.length) return this._st.cssText; var v = this._attrs[n]; return v === undefined ? null : v; };
+Element.prototype.hasAttribute = function (n) { n = String(n).toLowerCase(); return this._attrs[n] !== undefined || (n === 'style' && !!this._st && this._st.length > 0); };
 Element.prototype.hasAttributes = function () { return Object.keys(this._attrs).length > 0; };
 Element.prototype.getAttributeNames = function () { return Object.keys(this._attrs); };
 Element.prototype.setAttribute = function (n, v) {
@@ -458,7 +459,10 @@ __defElem('HTMLUListElement', ['ul'], {}); __defElem('HTMLOListElement', ['ol'],
 __defElem('HTMLBRElement', ['br'], {}); __defElem('HTMLHRElement', ['hr'], {});
 __defElem('HTMLTableElement', ['table'], {});
 __defElem('HTMLIFrameElement', ['iframe'], {});
-__defElem('HTMLVideoElement', ['video'], { play: function () { return Promise.resolve(); }, pause: function () {}, load: function () {} });
+__defElem('HTMLVideoElement', ['video'], { play: function () { return Promise.resolve(); }, pause: function () {}, load: function () {},
+  canPlayType: function () { return ''; },   /* v2.1.1: o PS2 nao decodifica video web (PixiJS 7/8 e outros testam isto) */
+  paused: true, ended: false, muted: false, defaultMuted: false, volume: 1, currentTime: 0, duration: NaN, readyState: 0, networkState: 0, playbackRate: 1, loop: false, autoplay: false, playsInline: false, videoWidth: 0, videoHeight: 0, poster: '', preload: 'auto', crossOrigin: null,
+  addTextTrack: function () { return { addCue: function () {}, removeCue: function () {}, cues: [], mode: 'disabled' }; }, getVideoPlaybackQuality: function () { return { totalVideoFrames: 0, droppedVideoFrames: 0 }; }, requestVideoFrameCallback: function () { return 0; }, cancelVideoFrameCallback: function () {} });
 __defElem('HTMLButtonElement', ['button'], {
   get type() { return this._attrs.type || 'submit'; }, set type(v) { this.setAttribute('type', v); },
   get value() { return this._attrs.value || ''; }, set value(v) { this.setAttribute('value', v); }

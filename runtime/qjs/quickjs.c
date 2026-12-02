@@ -55157,10 +55157,15 @@ static JSMapRecord *map_find_record(JSContext *ctx, JSMapState *s,
 {
     JSMapRecord *mr;
     uint32_t h;
+    /* html2ps2: WeakMap/WeakSet so contem objetos/simbolos. O original testava a chave PROCURADA em
+       js_weakref_is_live(): weakMap.has(null), has(5), get('x')... derrubavam o runtime (ponteiro nulo).
+       O certo (como no QuickJS upstream) e testar a chave do REGISTRO. */
+    if (s->is_weak && !js_weakref_is_target(key))
+        return NULL;
     h = map_hash_key(key, s->hash_bits);
     for(h = s->hash_table[h]; h != 0; h = mr->hash_next) {
         mr = &s->records[h - 1];
-        if (s->is_weak && !js_weakref_is_live(key)) {
+        if (JS_IsUninitialized(mr->key) || (s->is_weak && !js_weakref_is_live(mr->key))) {
             /* cannot match */
         } else {
             if (js_same_value_zero(ctx, mr->key, key))

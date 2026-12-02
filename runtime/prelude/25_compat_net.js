@@ -102,6 +102,9 @@ function __sclone(v, map) {
   else if (G.Blob && v instanceof G.Blob) return v;
   else if (G.ImageData && v instanceof G.ImageData) o = new G.ImageData(new Uint8ClampedArray(v.data), v.width, v.height);
   else if (v instanceof Boolean || v instanceof Number || v instanceof String) o = Object(v.valueOf());
+  /* v2.1.1: ImageBitmap / OffscreenCanvas / VideoFrame sao clonaveis/transferiveis no navegador; aqui tudo roda no
+     mesmo processo, entao passa a propria referencia (PixiJS 7/8 decodificam texturas num Worker e mandam o ImageBitmap) */
+  else if (v._bitmapOf || v._isVideoFrame || v._offscreen || (G.ImageBitmap && typeof G.ImageBitmap === 'function' && v instanceof G.ImageBitmap)) return v;
   else if (typeof v.nodeType === 'number' || v instanceof WeakMap || v instanceof WeakSet || v instanceof Promise || (G.WeakRef && v instanceof G.WeakRef)) throw new DOMException(Object.prototype.toString.call(v) + ' nao pode ser clonado', 'DataCloneError');
   else if (v instanceof MessagePort) return v;
   else { o = {}; map.set(v, o); var ks = Object.keys(v); for (i = 0; i < ks.length; i++) o[ks[i]] = __sclone(v[ks[i]], map); return o; }
@@ -420,7 +423,7 @@ G.Blob.prototype.arrayBuffer = function () { return Promise.resolve(__ab(this._b
 G.Blob.prototype.bytes = function () { return Promise.resolve(this._bytes().slice()); };
 G.Blob.prototype.text = function () { return Promise.resolve(__utf8dec(this._bytes())); };
 G.Blob.prototype.slice = function (a, b, t) { var u = this._bytes(); return new G.Blob([u.slice(a === undefined ? 0 : a, b === undefined ? u.length : b)], { type: t || '' }); };
-G.Blob.prototype.stream = function () { var u = this._bytes(); return new ReadableStream({ start: function (c) { for (var i = 0; i < u.length; i += 65536) c.enqueue(u.slice(i, i + 65536)); c.close(); } }); };
+G.Blob.prototype.stream = function () { var u = this._bytes(); return new G.ReadableStream({ start: function (c) { for (var i = 0; i < u.length; i += 65536) c.enqueue(u.slice(i, i + 65536)); c.close(); } }); };
 Object.defineProperty(G.Blob.prototype, Symbol.toStringTag, { value: 'Blob' });
 class File extends G.Blob {
   constructor(parts, name, opt) {
@@ -475,6 +478,8 @@ G.FileReaderSync.prototype.readAsDataURL = function (b) { return __readBlobAs(b,
 G.FileReaderSync.prototype.readAsArrayBuffer = function (b) { return __readBlobAs(b, 'ab'); };
 G.FileReaderSync.prototype.readAsBinaryString = function (b) { return __readBlobAs(b, 'bin'); };
 
+var __readAll = null;
+/*@chunk streams*/
 /* ---------- Streams (ReadableStream, WritableStream, TransformStream) ---------- */
 class ReadableStreamDefaultReader {
   constructor(stream) {
@@ -580,7 +585,7 @@ class ReadableStream {
     return new ReadableStream({ pull: function (c) { return Promise.resolve(iter.next()).then(function (r) { if (r.done) c.close(); else return Promise.resolve(r.value).then(function (v) { c.enqueue(v); }); }); }, cancel: function (r) { if (iter.return) iter.return(r); } }, { highWaterMark: 0 });
   }
 }
-function __readAll(stream) {
+function __readAllF(stream) {
   var rd = stream.getReader(), chunks = [], n = 0;
   return new Promise(function (ok, bad) {
     (function step() { rd.read().then(function (r) { if (r.done) { var o = new Uint8Array(n), k = 0; chunks.forEach(function (u) { o.set(u, k); k += u.length; }); ok(o); return; } var u = typeof r.value === 'string' ? __utf8enc(r.value) : __u8(r.value); chunks.push(u); n += u.length; step(); }, bad); })();
@@ -653,6 +658,9 @@ G.ByteLengthQueuingStrategy = function (o) { this.highWaterMark = o.highWaterMar
 G.CountQueuingStrategy = function (o) { this.highWaterMark = o.highWaterMark; this.size = function () { return 1; }; };
 G.TextEncoderStream = function TextEncoderStream() { var t = new TransformStream({ transform: function (c, ctl) { ctl.enqueue(__utf8enc(c)); } }); this.readable = t.readable; this.writable = t.writable; this.encoding = 'utf-8'; };
 G.TextDecoderStream = function TextDecoderStream(label, opt) { var d = new G.TextDecoder(label, opt); var t = new TransformStream({ transform: function (c, ctl) { var s = d.decode(c, { stream: true }); if (s) ctl.enqueue(s); }, flush: function (ctl) { var s = d.decode(); if (s) ctl.enqueue(s); } }); this.readable = t.readable; this.writable = t.writable; this.encoding = d.encoding; };
+__readAll = __readAllF;
+/*@fimchunk*/
+__lazyDef('streams', [[G,'ReadableStream'],[G,'ReadableStreamDefaultReader'],[G,'WritableStream'],[G,'WritableStreamDefaultWriter'],[G,'TransformStream'],[G,'ByteLengthQueuingStrategy'],[G,'CountQueuingStrategy'],[G,'TextDecoderStream'],[G,'TextEncoderStream']]);
 
 /* ---------- compressao: inflate completo + deflate (blocos simples) ---------- */
 var __CRC = (function () { var t = new Int32Array(256); for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();
@@ -741,7 +749,7 @@ function __zStream(fmt, fn, name) {
   fmt = String(fmt);
   if (fmt !== 'gzip' && fmt !== 'deflate' && fmt !== 'deflate-raw') throw new TypeError("Failed to construct '" + name + "': Unsupported compression format: '" + fmt + "'");
   var chunks = [], n = 0;
-  var t = new TransformStream({ transform: function (c) { var u = __u8(c).slice(); chunks.push(u); n += u.length; }, flush: function (ctl) { var all = new Uint8Array(n), k = 0; chunks.forEach(function (u) { all.set(u, k); k += u.length; }); ctl.enqueue(fn(all, fmt)); } });
+  var t = new G.TransformStream({ transform: function (c) { var u = __u8(c).slice(); chunks.push(u); n += u.length; }, flush: function (ctl) { var all = new Uint8Array(n), k = 0; chunks.forEach(function (u) { all.set(u, k); k += u.length; }); ctl.enqueue(fn(all, fmt)); } });
   this.readable = t.readable; this.writable = t.writable;
 }
 G.CompressionStream = function CompressionStream(fmt) { __zStream.call(this, fmt, __compress, 'CompressionStream'); };
@@ -816,7 +824,7 @@ function __bodyInit(o, body) {
   }
   else if (body instanceof G.Blob) { o._bytes = body._bytes(); if (body.type) ct = body.type; }
   else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) o._bytes = __u8(body).slice();
-  else if (body instanceof ReadableStream) o._stream = body;
+  else if (__lazyDone.streams && body instanceof G.ReadableStream) o._stream = body;
   else { o._bytes = __utf8enc(String(body)); ct = 'text/plain;charset=UTF-8'; }
   if (ct && !o.headers.has('content-type')) o.headers.set('content-type', ct);
 }
@@ -843,7 +851,7 @@ function __bodyProps(proto) {
   Object.defineProperty(proto, 'bodyUsed', { get: function () { return !!this._used; }, configurable: true });
   Object.defineProperty(proto, 'body', { get: function () {
     if (this._bytes === null && !this._stream && !this._lazy) return null;
-    if (!this._bodyS) { var self = this; this._bodyS = this._stream || new ReadableStream({ start: function (c) { self._consume().then(function (u) { for (var i = 0; i < u.length; i += 65536) c.enqueue(u.slice(i, i + 65536)); c.close(); }, function (e) { c.error(e); }); } }); this._stream = this._bodyS; }
+    if (!this._bodyS) { var self = this; this._bodyS = this._stream || new G.ReadableStream({ start: function (c) { self._consume().then(function (u) { for (var i = 0; i < u.length; i += 65536) c.enqueue(u.slice(i, i + 65536)); c.close(); }, function (e) { c.error(e); }); } }); this._stream = this._bodyS; }
     return this._bodyS;
   }, configurable: true });
 }
@@ -1031,6 +1039,7 @@ G.postMessage = function postMessage(data, origin, transfer) {
   setTimeout(function () { G.dispatchEvent(new MessageEvent('message', { data: v, origin: 'null', source: G, ports: ports })); }, 0);
 };
 
+/*@chunk workers*/
 /* ---------- Web Workers (executados no mesmo processo, com escopo proprio) ---------- */
 function __workerSrc(url) {
   var r = __loadURL(url);
@@ -1109,6 +1118,8 @@ class SharedWorker extends EventTarget {
   }
 }
 G.SharedWorker = SharedWorker;
+/*@fimchunk*/
+__lazyDef('workers', [[G,'Worker'],[G,'SharedWorker']]);
 
 /* ---------- WeakRef: mantem o alvo vivo ate o fim da tarefa atual (como no navegador) ---------- */
 if (G.WeakRef) {

@@ -1,3 +1,4 @@
+/*@chunk webgl*/
 /* 34_glsl.js - compilador GLSL ES (1.00 e 3.00) -> JavaScript, usado pelo WebGL.
  *
  * Vertex shader: executado de verdade (em JS) por vertice.
@@ -214,18 +215,21 @@ var __GLSL = (function () {
 
   P.program = function () {
     var decls = [];
-    this.consts = {};
+    this.consts = {}; this.blocks = [];
     while (this.peek().t !== 'eof') {
       if (this.eat(';')) continue;
       if (this.is('precision')) { while (!this.eat(';')) this.i++; continue; }
       if (this.is('invariant') && this.peek(1).t === 'id' && !this.isType(1) && !QUALS[this.peek(1).v]) { while (!this.eat(';')) this.i++; continue; }
       var q = this.quals();
+      /* v2.1.1: 'layout(std140) uniform;' / 'precision ... ;' sem nome = so muda o padrao (Babylon.js) */
+      if (this.eat(';')) continue;
       /* bloco de interface (uniform Bloco { ... } nome;) */
       if ((q.uniform || q['in'] || q.out) && this.peek().t === 'id' && this.is('{', 1)) {
         var bname = this.ident();
         this.i--; this.t[this.i] = { t: 'id', v: 'struct', l: this.peek().l };
         this.t.splice(this.i + 1, 0, { t: 'id', v: bname, l: 0 });
         var sname = this.structDef();
+        if (q.uniform) this.blocks.push({ n: bname, inst: this.peek().t === 'id' ? this.peek().v : null, fields: this.structs[sname] });
         if (this.peek().t === 'id') {
           var inst = this.ident(), it = sname;
           if (this.eat('[')) { var ae = this.expr(); this.expect(']'); it += '[' + this.constInt(ae) + ']'; }
@@ -450,7 +454,7 @@ var __GLSL = (function () {
     var p = new Parser(tokenize(pp.src), structs);
     var decls = p.program();
     var v3 = pp.version >= 300;
-    var info = { stage: stage, version: pp.version, decls: decls, structs: structs, uniforms: [], attributes: [], varyings: [], outs: [], funcs: {}, usesDiscard: false, usesPointCoord: /\bgl_PointCoord\b/.test(pp.src), usesFragCoord: /\bgl_FragCoord\b/.test(pp.src), usesFragData: /\bgl_FragData\b/.test(pp.src) };
+    var info = { stage: stage, version: pp.version, decls: decls, structs: structs, blocks: p.blocks, uniforms: [], attributes: [], varyings: [], outs: [], funcs: {}, usesDiscard: false, usesPointCoord: /\bgl_PointCoord\b/.test(pp.src), usesFragCoord: /\bgl_FragCoord\b/.test(pp.src), usesFragData: /\bgl_FragData\b/.test(pp.src) };
     decls.forEach(function (d) {
       if (d.k === 'var') {
         var q = d.q;

@@ -45,6 +45,7 @@ function __runScript(n) {
 }
 function __execDynamicScript(n) {
   if (!n._attrs.src && !n.textContent) return;    /* sera executado quando receber conteudo */
+  if (!n._attrs.src) { if (n.isConnected !== false) __runScript(n); return; }   /* inline: sincrono, como no navegador */
   setTimeout(function () { if (!n._executed) __runScript(n); }, 0);
 }
 function __exposeIds() {

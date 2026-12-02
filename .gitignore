@@ -6,3 +6,4 @@ tests/
 *.iso
 runtime/prelude.js
 runtime/prelude_js.h
+runtime/prelude_chunk_*.js

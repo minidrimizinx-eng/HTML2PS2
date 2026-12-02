@@ -1,4 +1,4 @@
-# HTML2PS2 NEXT (v2.1)
+# HTML2PS2 NEXT (v2.1.1)
 
 Transforma um jogo feito em **HTML, CSS e JavaScript** em uma **.iso de PlayStation 2**,
 que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
@@ -79,6 +79,33 @@ html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-perfil leve] [-audio n
 | L1 / R1 / L2 / R2 | Q / E / Shift / F |
 | Start / Select | Enter / Esc |
 | Analógico direito | Cursor do mouse (R3 = botão direito) |
+
+## Novidades da v2.1.1 — Correções 🔧
+
+Corrige os problemas que apareceram em ports depois da v2.1:
+
+- **Mais memória livre no PS2:** WebGL, IndexedDB, Streams, Web Workers, Intl, Animations e outras APIs
+  pouco usadas agora só são carregadas quando o jogo usa (carregamento sob demanda). Teste no emulador:
+  **22,5 MB livres** para o jogo (v2.1: 19,75 MB; v2.0: 21,25 MB). O executável ficou com 1,8 MB (antes 2,4 MB).
+- **Fontes da web (`FontFace`/`@font-face`)** não geram mais erro: a fonte é trocada pela fonte embutida
+  do PS2 e só aparece um aviso `[info]` (afetava Hextris, Pac-Man e outros).
+- **Peças/elementos com `position:absolute` dentro de outro absoluto** ficavam deslocados (posição em dobro)
+  ou em 0,0 no primeiro quadro — ex.: as peças do 2048 saíam fora do tabuleiro.
+- **Travamento (crash) do runtime** quando o jogo chamava `WeakMap.has/get/delete` com um valor que não é
+  objeto (ex.: `null`) — afetava Tone.js e outras bibliotecas.
+- **Tone.js:** `Tone.start()` agora termina (o AudioContext avisa `statechange`).
+- **WebGL2:** suporte a *uniform blocks* (UBO, `layout(std140) uniform`) — Babylon.js agora desenha a cena
+  (no simulador; a biblioteca tem 5 MB e é grande demais para os 32 MB do PS2).
+- **PixiJS 8:** extensões WebGL não entram mais em recursão infinita.
+- **PixiJS 7:** `video.canPlayType()` e `structuredClone()` de imagens.
+- **Excalibur:** global `Window` existe.
+- `<script>` inline criado pelo jogo roda na hora (como no navegador); atributo `style` aparece em
+  `getAttribute('style')` e é copiado por `cloneNode`.
+
+Testado com 26 bibliotecas/engines (Phaser 2/3, PixiJS 6/7/8, three.js, Babylon.js, Kaboom, Kaplay, p5,
+Matter, Planck, Howler, Tone, GSAP, jQuery, Vue, React, Excalibur, LittleJS, CreateJS, localForage, Dexie,
+core-js…) e jogos reais (2048, Hextris, Pac-Man, Tetris, Pong, Clumsy Bird, exports de Construct 2/3 e
+GDevelop): **todos passam** no simulador.
 
 ## Novidades da v2.1 — Mais compatibilidade com o navegador 🌐
 

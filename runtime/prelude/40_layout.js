@@ -523,13 +523,21 @@ function __relShift(n, cw, ch) {
   if (ins[0]) dy = __res(ins[0], ch || 0); else if (ins[2]) dy = -__res(ins[2], ch || 0);
   if (dx || dy) __shift(n, dx, dy);
 }
-function __shift(n, dx, dy) {
+/* v2.1.1: a posicao estatica de um absoluto acompanha o PAI quando ele se move, mas nao o proprio no
+   (antes: absoluto dentro de absoluto sem left/top ficava com o deslocamento em dobro - peças do 2048 -
+   e, no 1o quadro, filhos ainda sem caixa nao eram deslocados e apareciam em 0,0) */
+function __shift(n, dx, dy, sub) {
   if (!dx && !dy) return;
+  if (sub && n._static) { n._static[0] += dx; n._static[1] += dy; }
   var b = n._box; if (!b) return;
   b.x += dx; b.y += dy;
   if (b.frags) for (var i = 0; i < b.frags.length; i++) { b.frags[i].x += dx; b.frags[i].y += dy; }
-  if (n._static) { n._static[0] += dx; n._static[1] += dy; }
-  for (var j = 0; j < n.childNodes.length; j++) { var c = n.childNodes[j]; if (c.nodeType === 1 && c._box && !(c._cs && (c._cs.position === 'fixed'))) __shift(c, dx, dy); }
+  for (var j = 0; j < n.childNodes.length; j++) {
+    var c = n.childNodes[j];
+    if (c.nodeType !== 1 || (c._cs && c._cs.position === 'fixed')) continue;
+    if (c._box) __shift(c, dx, dy, true);
+    else if (c._static) { c._static[0] += dx; c._static[1] += dy; }
+  }
 }
 
 /* ---------- linhas ---------- */

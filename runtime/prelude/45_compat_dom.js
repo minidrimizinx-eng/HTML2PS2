@@ -776,6 +776,7 @@ __defGet(document, 'adoptedStyleSheets', function () { return document._adopted 
   G.CSSStyleValue = G.CSSNumericValue = G.CSSKeywordValue = function () {};
 })();
 
+/*@chunk range*/
 /* ---------- Range, StaticRange, Selection ---------- */
 function __nodeLen(n) { return n.nodeType === 3 || n.nodeType === 8 ? n.data.length : n.childNodes.length; }
 function __idxOf(n) { return n.parentNode ? n.parentNode.childNodes.indexOf(n) : 0; }
@@ -891,7 +892,10 @@ class Selection {
 G.Selection = Selection;
 var __selection = new Selection();
 G.getSelection = document.getSelection = function () { return __selection; };
+/*@fimchunk*/
+__lazyDef('range', [[G,'Range'],[G,'StaticRange'],[G,'AbstractRange'],[G,'Selection'],[G,'getSelection'],[document,'createRange'],[document,'getSelection']]);
 
+/*@chunk treewalker*/
 /* ---------- TreeWalker, NodeIterator, NodeFilter ---------- */
 var NodeFilter = { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xFFFFFFFF, SHOW_ELEMENT: 0x1, SHOW_ATTRIBUTE: 0x2, SHOW_TEXT: 0x4, SHOW_CDATA_SECTION: 0x8, SHOW_ENTITY_REFERENCE: 0x10, SHOW_ENTITY: 0x20, SHOW_PROCESSING_INSTRUCTION: 0x40, SHOW_COMMENT: 0x80, SHOW_DOCUMENT: 0x100, SHOW_DOCUMENT_TYPE: 0x200, SHOW_DOCUMENT_FRAGMENT: 0x400, SHOW_NOTATION: 0x800 };
 G.NodeFilter = NodeFilter;
@@ -955,7 +959,10 @@ class NodeIterator {
 G.TreeWalker = TreeWalker; G.NodeIterator = NodeIterator;
 document.createTreeWalker = function (r, w, f) { return new TreeWalker(r, w, f); };
 document.createNodeIterator = function (r, w, f) { return new NodeIterator(r, w, f); };
+/*@fimchunk*/
+__lazyDef('treewalker', [[G,'TreeWalker'],[G,'NodeIterator'],[G,'NodeFilter'],[document,'createTreeWalker'],[document,'createNodeIterator']]);
 
+/*@chunk xpath*/
 /* ---------- XPath basico (document.evaluate converte para seletor CSS) ---------- */
 var XPathResult = { ANY_TYPE: 0, NUMBER_TYPE: 1, STRING_TYPE: 2, BOOLEAN_TYPE: 3, UNORDERED_NODE_ITERATOR_TYPE: 4, ORDERED_NODE_ITERATOR_TYPE: 5, UNORDERED_NODE_SNAPSHOT_TYPE: 6, ORDERED_NODE_SNAPSHOT_TYPE: 7, ANY_UNORDERED_NODE_TYPE: 8, FIRST_ORDERED_NODE_TYPE: 9 };
 G.XPathResult = function XPathResult() {}; Object.assign(G.XPathResult, XPathResult); Object.assign(G.XPathResult.prototype, XPathResult);
@@ -997,7 +1004,10 @@ document.createExpression = function (e) { return { evaluate: function (ctx, t) 
 document.createNSResolver = function (n) { return n; };
 G.XPathEvaluator = function XPathEvaluator() { this.evaluate = document.evaluate; this.createExpression = document.createExpression; };
 G.XPathExpression = function XPathExpression() {};
+/*@fimchunk*/
+__lazyDef('xpath', [[G,'XPathEvaluator'],[G,'XPathExpression'],[G,'XPathResult'],[document,'evaluate'],[document,'createExpression'],[document,'createNSResolver']]);
 
+/*@chunk animations*/
 /* ---------- Web Animations (el.animate de verdade, Animation, KeyframeEffect, document.timeline) ---------- */
 var __waRun = [], __waDone = [], __waTicking = false;
 function __waTick() {
@@ -1157,3 +1167,6 @@ Element.prototype.animate = function (kf, opt) {
 function __animsOf(el, sub) { return __waRun.concat(__waDone).filter(function (a) { var t = a._effect && a._effect.target; return t && (t === el || (sub && el.contains(t))) && a._state !== 'idle'; }); }
 Element.prototype.getAnimations = function (o) { return __animsOf(this, o && o.subtree); };
 document.getAnimations = function () { return __animsOf(document, true); };
+/*@fimchunk*/
+__lazyDef('animations', [[G,'Animation'],[G,'AnimationEffect'],[G,'KeyframeEffect'],[G,'AnimationTimeline'],[G,'DocumentTimeline'],[G,'CSSAnimation'],[G,'CSSTransition'],[G,'ScrollTimeline'],[G,'ViewTimeline'],[Element.prototype,'animate'],[Element.prototype,'getAnimations'],[document,'timeline'],[document,'getAnimations']]);
+

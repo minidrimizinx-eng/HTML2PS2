@@ -443,6 +443,20 @@ FN(n_mem){
     JS_SetPropertyUint32(c, a, 2, JS_NewInt32(c, (int)(mu.malloc_size / 1024)));
     return a;
 }
+/* v2.1.1: devolve o codigo de um pedaco do prelude carregado sob demanda (ver tools/embed.py) */
+FN(n_chunk){
+    const char *s = JS_ToCString(c, argv[0]); if(!s) return JS_NULL;
+    const PreludeChunk *pc = prelude_chunks;
+    while(pc->name && strcmp(pc->name, s)) pc++;
+    JS_FreeCString(c, s);
+    if(!pc->name) return JS_NULL;
+    int n = 0;
+    char *d = stbi_zlib_decode_malloc_guesssize((const char*)pc->z, pc->zlen, pc->len + 16, &n);
+    if(!d) return JS_ThrowInternalError(c, "out of memory (descomprimindo o runtime)");
+    JSValue v = JS_NewStringLen(c, d, (size_t)n);
+    free(d);
+    return v;
+}
 FN(n_log){ const char *s = JS_ToCString(c, argv[0]); if(s){ be_log(s); be_log("\n"); JS_FreeCString(c, s); } return JS_UNDEFINED; }
 
 FN(n_manifest){
@@ -1375,6 +1389,7 @@ static const JSCFunctionListEntry n_funcs[] = {
     JS_CFUNC_DEF("exists", 1, n_exists),
     JS_CFUNC_DEF("readText", 1, n_readText),
     JS_CFUNC_DEF("readBin", 1, n_readBin),
+    JS_CFUNC_DEF("chunk", 1, n_chunk),
     JS_CFUNC_DEF("image", 1, n_image),
     JS_CFUNC_DEF("texNew", 3, n_texNew),
     JS_CFUNC_DEF("glProg", 3, n_glProg),
@@ -1488,7 +1503,12 @@ static void js_init(void){
     JS_SetPropertyFunctionList(ctx, n, n_funcs, sizeof(n_funcs)/sizeof(n_funcs[0]));
     JS_SetPropertyStr(ctx, g, "__ps2", n);
     /* obs.: JS_STRIP_DEBUG no prelude economizaria ~300 KB, mas trava o QuickJS no EE (testado na v2.1) */
-    JSValue r = JS_Eval(ctx, prelude_js, strlen(prelude_js), "prelude.js", JS_EVAL_TYPE_GLOBAL);
+    /* v2.1.1: o prelude fica comprimido no ELF; o texto so existe na RAM durante a compilacao */
+    int plen = 0;
+    char *psrc = stbi_zlib_decode_malloc_guesssize((const char*)prelude_z, (int)sizeof(prelude_z), PRELUDE_RAW_LEN + 16, &plen);
+    if(!psrc || plen != PRELUDE_RAW_LEN) fatal_screen("[html2ps2] prelude corrompido");
+    JSValue r = JS_Eval(ctx, psrc, (size_t)plen, "prelude.js", JS_EVAL_TYPE_GLOBAL);
+    free(psrc);
     JS_SetStripInfo(rt, JS_STRIP_SOURCE);
     if(JS_IsException(r)){ dump_error(ctx); fatal_screen("[html2ps2] erro no prelude"); }
     JS_FreeValue(ctx, r);

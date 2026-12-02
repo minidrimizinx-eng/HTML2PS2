@@ -1,5 +1,6 @@
 /* ==== v2.1 compatibilidade: indexedDB, cripto, performance, navigator, Intl, fala, extras ==== */
 
+/*@chunk indexeddb*/
 /* ---------- indexedDB (em memoria, gravado no cartao de memoria) ---------- */
 var __idbData = null, __idbSaveT = 0, __idbKey = 'ID_' + __gameHash;
 function __idbLoad() {
@@ -333,7 +334,10 @@ G.indexedDB = indexedDB;
 G.IDBFactory = function IDBFactory() {}; G.IDBFactory.prototype = indexedDB;
 G.IDBKeyRange = IDBKeyRange; G.IDBRequest = IDBRequest; G.IDBOpenDBRequest = IDBOpenDBRequest; G.IDBTransaction = IDBTransaction;
 G.IDBDatabase = IDBDatabase; G.IDBObjectStore = IDBObjectStore; G.IDBIndex = IDBIndex; G.IDBCursor = IDBCursor; G.IDBCursorWithValue = IDBCursorWithValue;
+/*@fimchunk*/
+__lazyDef('indexeddb', [[G,'indexedDB'],[G,'IDBFactory'],[G,'IDBDatabase'],[G,'IDBTransaction'],[G,'IDBObjectStore'],[G,'IDBIndex'],[G,'IDBCursor'],[G,'IDBCursorWithValue'],[G,'IDBKeyRange'],[G,'IDBRequest'],[G,'IDBOpenDBRequest']]);
 
+/*@chunk cacheapi*/
 /* ---------- Cache API (memoria; util para jogos que usam caches.open) ---------- */
 class Cache {
   constructor() { this._m = []; }
@@ -356,7 +360,10 @@ G.caches = {
   match: function (r, o) { var ks = Object.keys(__caches); return ks.reduce(function (p, k) { return p.then(function (v) { return v || __caches[k].match(r, o); }); }, Promise.resolve(undefined)); }
 };
 G.CacheStorage = function CacheStorage() {};
+/*@fimchunk*/
+__lazyDef('cacheapi', [[G,'caches'],[G,'Cache'],[G,'CacheStorage']]);
 
+/*@chunk subtle*/
 /* ---------- crypto.subtle (digest SHA-1/256/384/512, HMAC) e randomUUID ---------- */
 function __sha1(u) {
   var l = u.length, nb = ((l + 8) >> 6) + 1, w = new Int32Array(nb * 16), i;
@@ -473,6 +480,9 @@ G.crypto.subtle = {
   encrypt: function () { return __notSup('encrypt'); }, decrypt: function () { return __notSup('decrypt'); },
   deriveKey: function () { return __notSup('deriveKey'); }, wrapKey: function () { return __notSup('wrapKey'); }, unwrapKey: function () { return __notSup('unwrapKey'); }
 };
+/*@fimchunk*/
+__lazyDef('subtle', [[G.crypto,'subtle'],[G,'CryptoKey']]);
+
 G.crypto.getRandomValues = function (a) {
   if (!ArrayBuffer.isView(a) || a instanceof Float32Array || a instanceof Float64Array) throw new DOMException('getRandomValues: tipo de array invalido', 'TypeMismatchError');
   if (a.byteLength > 65536) throw new DOMException('getRandomValues: mais de 65536 bytes', 'QuotaExceededError');
@@ -574,6 +584,7 @@ G.Crypto = function Crypto() {}; G.SubtleCrypto = function SubtleCrypto() {};
   if (!nav.vibrate) nav.vibrate = function () { return false; };
 })();
 
+/*@chunk notification*/
 /* ---------- Notification (sem notificacoes do sistema no PS2: mostra um aviso na tela) ---------- */
 class Notification extends EventTarget {
   constructor(title, opt) {
@@ -589,7 +600,10 @@ class Notification extends EventTarget {
 }
 Notification.permission = 'default'; Notification.maxActions = 0;
 G.Notification = Notification;
+/*@fimchunk*/
+__lazyDef('notification', [[G,'Notification']]);
 
+/*@chunk speech*/
 /* ---------- speechSynthesis (sem voz no PS2: dispara os eventos com o tempo estimado) ---------- */
 class SpeechSynthesisUtterance extends EventTarget {
   constructor(text) { super(); this.text = text === undefined ? '' : String(text); this.lang = 'pt-BR'; this.voice = null; this.volume = 1; this.rate = 1; this.pitch = 1; this.onstart = this.onend = this.onerror = this.onpause = this.onresume = this.onboundary = this.onmark = null; }
@@ -614,7 +628,10 @@ G.speechSynthesis = (function () {
   return ss;
 })();
 G.SpeechSynthesis = function SpeechSynthesis() {};
+/*@fimchunk*/
+__lazyDef('speech', [[G,'speechSynthesis'],[G,'SpeechSynthesis'],[G,'SpeechSynthesisUtterance'],[G,'SpeechSynthesisVoice']]);
 
+/*@chunk intl*/
 /* ---------- Intl: Segmenter, RelativeTimeFormat, ListFormat, DisplayNames, Locale ---------- */
 (function () {
   var I = G.Intl || (G.Intl = {});
@@ -693,8 +710,19 @@ G.SpeechSynthesis = function SpeechSynthesis() {};
   if (I.DateTimeFormat && !I.DateTimeFormat.prototype.formatRange) I.DateTimeFormat.prototype.formatRange = function (a, b) { return this.format(a) + ' – ' + this.format(b); };
   if (!I.supportedValuesOf) I.supportedValuesOf = function () { return []; };
 })();
+/*@fimchunk*/
+G.Intl = G.Intl || {};
+__lazyDef('intl', [[G.Intl,'Segmenter'],[G.Intl,'RelativeTimeFormat'],[G.Intl,'ListFormat'],[G.Intl,'DisplayNames'],[G.Intl,'Locale'],[G.Intl,'supportedValuesOf']]);
 
 /* ---------- janela: globais que faltavam ---------- */
+if (typeof G.Window !== 'function') (function () {
+  var WP = Object.create(Object.getPrototypeOf(G));
+  var W = function Window() { throw new TypeError('Illegal constructor'); };
+  W.prototype = WP;
+  Object.defineProperty(WP, 'constructor', { value: W, writable: true, configurable: true, enumerable: false });
+  try { Object.setPrototypeOf(G, WP); } catch (e) { Object.defineProperty(W, Symbol.hasInstance, { value: function (o) { return o === G; } }); }
+  G.Window = W;
+})();
 G.origin = 'null';
 G.isSecureContext = true; G.crossOriginIsolated = false;
 G.visualViewport = Object.assign(Object.create(EventTarget.prototype), { width: SW, height: SH, scale: 1, offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0, onresize: null, onscroll: null });

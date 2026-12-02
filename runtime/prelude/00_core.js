@@ -8,6 +8,38 @@ var MANIFEST = {};
 try { MANIFEST = JSON.parse(N.manifest()); } catch (e) { MANIFEST = {}; }
 var CFG = MANIFEST.config || {};
 
+/* ---------- v2.1.1: pedacos do prelude carregados sob demanda (economia de RAM no PS2) ----------
+ * tools/embed.py tira do prelude os trechos marcados com chunk; o codigo fica comprimido no runtime
+ * e so e compilado quando o jogo usa a API. __lazyEval faz um eval DIRETO aqui dentro, entao o
+ * pedaco enxerga todas as variaveis internas do prelude (N, G, utilitarios...). */
+var __lazyDone = {};
+function __lazyEval(__src) { eval(__src); }
+function __lazyLoad(name) {
+  if (__lazyDone[name]) return;
+  __lazyDone[name] = true;
+  var src = N.chunk(name);
+  if (typeof src !== 'string') throw new Error('[html2ps2] pedaco do runtime ausente: ' + name);
+  __lazyEval(src);
+  src = null;
+}
+/* gatilhos: o pedaco e carregado no primeiro acesso a qualquer um dos nomes (obj, propriedade) */
+function __lazyDef(name, targets) {
+  function load() {
+    if (__lazyDone[name]) return;
+    for (var i = 0; i < targets.length; i++) { var d = Object.getOwnPropertyDescriptor(targets[i][0], targets[i][1]); if (d && d.get && d.get._lz) delete targets[i][0][targets[i][1]]; }
+    try { __lazyLoad(name); } catch (e) { N.log('[ERRO] carregando ' + name + ': ' + (e && e.message)); throw e; }
+  }
+  targets.forEach(function (t) {
+    var obj = t[0], prop = t[1];
+    var get = function () { load(); return obj[prop]; };
+    get._lz = true;
+    Object.defineProperty(obj, prop, {
+      configurable: true, enumerable: false, get: get,
+      set: function (v) { load(); Object.defineProperty(this, prop, { value: v, writable: true, configurable: true, enumerable: true }); }
+    });
+  });
+}
+
 G.window = G; G.self = G; G.top = G; G.parent = G; G.frames = G;
 G.innerWidth = SW; G.innerHeight = SH; G.outerWidth = SW; G.outerHeight = SH;
 G.devicePixelRatio = 1; G.scrollX = 0; G.scrollY = 0; G.pageXOffset = 0; G.pageYOffset = 0;

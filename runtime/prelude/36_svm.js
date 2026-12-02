@@ -870,3 +870,6 @@ var __SVM = (function () {
   }
   return { compile: compile, OPS: OPS };
 })();
+/* fim do pedaco webgl: exporta o criador de contexto */
+__glImpl = __glGetContext;
+/*@fimchunk*/
