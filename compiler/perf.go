@@ -111,54 +111,73 @@ func optsFrom(cfg map[string]any) buildOpts {
 	return o
 }
 
-// descricoes para o menu e para o relatorio
-var perfLabels = map[string]string{
-	"audio": "Som", "texturas": "Qualidade das imagens", "texturas_16bit": "Imagens em 16 bits",
-	"minificar_js": "Compactar o JavaScript", "fps_alvo": "Quadros por segundo", "console": "Mensagens do console",
-	"efeitos": "Efeitos do canvas", "gc": "Coleta de lixo (memória)",
+// descricoes para o menu e para o relatorio (refeitas por initLabels quando o idioma muda)
+var perfLabels, profileLabels, profileDesc map[string]string
+
+func initLabels() {
+	perfLabels = map[string]string{
+		"audio": T("Sound", "Som"), "texturas": T("Image quality", "Qualidade das imagens"), "texturas_16bit": T("16-bit images", "Imagens em 16 bits"),
+		"minificar_js": T("Compress JavaScript", "Compactar o JavaScript"), "fps_alvo": T("Frames per second", "Quadros por segundo"),
+		"console": T("Console messages", "Mensagens do console"), "efeitos": T("Canvas effects", "Efeitos do canvas"),
+		"gc": T("Garbage collection (memory)", "Coleta de lixo (memória)"),
+	}
+	profileLabels = map[string]string{
+		"qualidade":   T("Best quality", "Qualidade máxima"),
+		"equilibrado": T("Balanced", "Equilibrado"),
+		"leve":        T("Light", "Leve"),
+		"ultraleve":   T("Ultra light", "Ultra leve"),
+	}
+	profileDesc = map[string]string{
+		"qualidade":   T("stereo sound, full-size images", "som estéreo, imagens completas"),
+		"equilibrado": T("default, same as the browser", "padrão, igual ao navegador"),
+		"leve":        T("smaller images, compressed JS, no shadows", "imagens menores, JS compacto, sem sombras"),
+		"ultraleve":   T("fixed 30 fps, small images, 16-bit, light sound", "30 fps fixos, imagens pequenas, 16 bits, som leve"),
+	}
 }
+
+func init() { initLabels() }
 
 func perfValueLabel(k string, v any) string {
 	s := fmt.Sprint(v)
 	switch k {
 	case "audio":
-		return map[string]string{"desligado": "Desligado", "baixa": "Baixa (11 kHz mono)", "normal": "Normal (22 kHz mono)", "alta": "Alta (32 kHz estéreo)"}[s]
+		return map[string]string{"desligado": T("Off", "Desligado"), "baixa": T("Low (11 kHz mono)", "Baixa (11 kHz mono)"), "normal": T("Normal (22 kHz mono)", "Normal (22 kHz mono)"), "alta": T("High (32 kHz stereo)", "Alta (32 kHz estéreo)")}[s]
 	case "texturas":
-		return map[string]string{"alta": "Alta (até 512x512)", "media": "Média (até 320x320)", "baixa": "Baixa (até 192x192)"}[s]
+		return map[string]string{"alta": T("High (up to 512x512)", "Alta (até 512x512)"), "media": T("Medium (up to 320x320)", "Média (até 320x320)"), "baixa": T("Low (up to 192x192)", "Baixa (até 192x192)")}[s]
 	case "texturas_16bit":
 		switch s {
 		case "auto":
-			return "Automático (sprites sem meia-transparência)"
+			return T("Automatic (sprites without semi-transparency)", "Automático (sprites sem meia-transparência)")
 		case "true", "sim":
-			return "Sempre (metade da memória)"
+			return T("Always (half the memory)", "Sempre (metade da memória)")
 		}
-		return "Não (cores completas)"
+		return T("No (full colors)", "Não (cores completas)")
 	case "minificar_js", "console":
 		if truthy(v) {
 			if k == "console" {
-				return "Ligado"
+				return T("On", "Ligado")
 			}
-			return "Sim"
+			return T("Yes", "Sim")
 		}
 		if k == "console" {
-			return "Desligado (mais rápido)"
+			return T("Off (faster)", "Desligado (mais rápido)")
 		}
-		return "Não"
+		return T("No", "Não")
 	case "fps_alvo":
 		switch s {
 		case "30":
-			return "30 (estável)"
+			return T("30 (stable)", "30 (estável)")
 		case "20":
-			return "20 (mais leve)"
+			return T("20 (lighter)", "20 (mais leve)")
 		}
-		return "60 (máximo)"
+		return T("60 (maximum)", "60 (máximo)")
 	case "efeitos":
 		if s == "simples" {
-			return "Simples (sem sombras)"
+			return T("Simple (no shadows)", "Simples (sem sombras)")
 		}
-		return "Completos"
+		return T("Full", "Completos")
 	case "gc":
-		return map[string]string{"normal": "Normal", "menos_pausas": "Menos pausas (usa mais RAM)", "menos_memoria": "Menos memória (mais coletas)"}[s]
+		return map[string]string{"normal": "Normal", "menos_pausas": T("Fewer pauses (uses more RAM)", "Menos pausas (usa mais RAM)"), "menos_memoria": T("Less memory (more collections)", "Menos memória (mais coletas)")}[s]
 	}
 	return s
 }
@@ -172,17 +191,4 @@ var perfChoices = map[string][]any{
 	"console":        {true, false},
 	"efeitos":        {"completos", "simples"},
 	"gc":             {"normal", "menos_pausas", "menos_memoria"},
-}
-
-var profileLabels = map[string]string{
-	"qualidade":   "Qualidade máxima",
-	"equilibrado": "Equilibrado",
-	"leve":        "Leve",
-	"ultraleve":   "Ultra leve",
-}
-var profileDesc = map[string]string{
-	"qualidade":   "som estéreo, imagens completas",
-	"equilibrado": "padrão, igual ao navegador",
-	"leve":        "imagens menores, JS compacto, sem sombras",
-	"ultraleve":   "30 fps fixos, imagens pequenas, 16 bits, som leve",
 }

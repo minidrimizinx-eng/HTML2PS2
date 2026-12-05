@@ -1,0 +1,483 @@
+=====================================================================
+          RULES BEFORE MAKING A GAME FOR HTML2PS2
+                    (valid for v2.2 NEXT)
+
+  Read this BEFORE you start. If the game follows these rules, it
+  runs on the PS2. If it is made "like a PC game" and only adapted
+  later, it will almost always run out of memory or speed.
+
+  (Versão em português: REGRAS_PT-BR.txt)
+=====================================================================
+
+CONTENTS
+  PART 1 - The machine (what you have to work with)
+  PART 2 - RULE #1: the game MUST be highly optimized
+  PART 3 - What is NOT supported (forbidden)
+  PART 4 - What is supported, but LIMITED
+  PART 5 - Libraries and engines: which ones work and how stable
+  PART 6 - Budgets (limits the game must respect)
+  PART 7 - Optimized code rules (do / don't)
+  PART 8 - Recommended settings (ps2.json)
+  PART 9 - Final checklist before converting
+
+
+=====================================================================
+PART 1 - THE MACHINE
+=====================================================================
+
+  CPU ................. 294 MHz (a cheap phone is 10x+ faster)
+  Total memory ........ 32 MB
+  Free for the game ... about 22 MB (JS + images + sounds + engine)
+  Video memory ........ 4 MB
+  Screen .............. 640 x 448 (TV, NTSC)
+  JavaScript .......... interpreted (QuickJS, no JIT): dozens of
+                        times slower than Chrome on a PC
+  Internet ............ NONE
+  Keyboard/mouse/touch  NONE (only the PS2 controller)
+
+  In short: think of a PS1 / early PS2 game, not a PC game.
+
+
+=====================================================================
+PART 2 - RULE #1: THE GAME MUST BE HIGHLY OPTIMIZED
+=====================================================================
+
+  This is not optional. Every game for HTML2PS2 must be built to be
+  LIGHT from the very first line of code:
+
+  1. LIGHT ON MEMORY
+     * Game folder UNDER 5 MB (absolute maximum: 15 MB).
+     * Every file in the folder goes into RAM. Any file that is not
+       used must be DELETED from the folder (old images, test sounds,
+       duplicate non-minified .js versions, README, etc.).
+     * Use the .min.js version of libraries.
+
+  2. LIGHT ON PROCESSING
+     * The game must run at a SOLID 30 fps at least. If it
+       fluctuates, lock it at 30 ("target_fps": 30).
+     * Never create objects/arrays inside the game loop.
+     * Only draw what is on screen.
+
+  3. LIGHT ON GRAPHICS
+     * Images at the size they appear on screen (not bigger).
+     * Few layers, few effects, little transparency.
+
+  4. SIMPLE
+     * Less is more: 1 engine (or none), 1 way of drawing
+       (Canvas OR DOM OR WebGL), few files.
+     * A small game that runs smoothly beats a big one that stutters.
+
+  Golden test: if the game does not run smoothly on a VERY weak/old
+  phone with "battery saver" on, it will not run on the PS2.
+
+
+=====================================================================
+PART 3 - WHAT IS NOT SUPPORTED (FORBIDDEN)
+=====================================================================
+
+  If the game depends on anything below, it WILL NOT work.
+
+  NETWORK / SERVER
+  [X] Internet of any kind: CDNs, Google Fonts, APIs, login, online
+      leaderboards, ads, analytics, online multiplayer.
+  [X] WebSocket, WebRTC, EventSource, fetch to websites.
+      -> Everything must be INSIDE the game folder.
+
+  ENGINES AND CODE
+  [X] WebAssembly (.wasm). This rules out: Unity, Godot, Unreal,
+      Defold, GameMaker (WASM build), Emscripten, Rapier, Ammo.js
+      WASM, PhysX, Box2D-WASM and anything "compiled for the web".
+  [X] Real parallelism (Workers exist, but run on the same CPU;
+      SharedArrayBuffer cannot split work).
+  [X] Function.toString() returning the source code.
+
+  GRAPHICS
+  [X] SVG (.svg files and <svg> in HTML) -> export to PNG.
+  [X] Animated GIF (only the 1st frame) -> use a PNG spritesheet.
+  [X] <video> -> does not play. Use a (very short) image sequence or
+      nothing.
+  [X] <iframe> -> shows up empty. Do not build "apps" inside iframes.
+  [X] CSS: filter, backdrop-filter, clip-path, mix-blend-mode, mask,
+      position: sticky, scrolling (overflow: scroll / page scroll).
+  [X] Canvas: ctx.filter, any globalCompositeOperation other than
+      "source-over" (multiply, lighter, screen, xor... are ignored).
+  [X] WebGL: stencil buffer, cube maps / CubeTexture skybox (render
+      white), 3D textures, readPixels (returns zeros), dFdx/dFdy
+      (return 0), per-pixel lighting/effects (color is computed per
+      vertex), post-processing (bloom, blur, SSAO).
+
+  TEXT
+  [X] Custom fonts (.ttf, .otf, .woff, @font-face, Google Fonts):
+      everything uses the PS2 built-in font.
+      -> Fancy title = PNG image or bitmap font.
+  [X] Emojis (not shown) -> use images.
+
+  INPUT
+  [X] Touch (touchstart, gestures, finger dragging).
+  [X] Mouse wheel.
+  [X] Typing text (<input>, <textarea>, prompt): the player has no
+      keyboard. -> Build a letter-picker screen using the D-pad.
+  [X] Games that only work with a mouse.
+  [X] Real controller vibration.
+
+  SOUND
+  [X] .m4a, .aac, .opus, .flac, MIDI (the converter skips them).
+      -> Convert to .mp3 or .ogg.
+  [X] mp3/ogg generated by code while the game runs.
+
+  DEVICE
+  [X] Camera, microphone, GPS, sensors, real notifications,
+      clipboard, user files (there is no real file manager: only
+      localStorage/indexedDB on the Memory Card).
+  [X] Time zones (the game clock runs in UTC, offset 0).
+
+
+=====================================================================
+PART 4 - SUPPORTED, BUT LIMITED (USE WITH CARE)
+=====================================================================
+
+  [~] DOM + CSS: works (flex, grid, absolute, transform, transition,
+      @keyframes), but is slow with MANY elements.
+      Dozens of moving elements: OK. Hundreds: slow.
+  [~] shadowBlur and box-shadow: simplified (no real blur).
+  [~] createPattern with repeat: may not repeat exactly like a PC.
+  [~] getImageData/putImageData: work, but are SLOW.
+  [~] toDataURL / toBlob: only produce PNG.
+  [~] WebGL 1 and most of WebGL 2: simple 3D, one texture per
+      triangle, slow framebuffers (CPU copy of up to 512x512),
+      slow gl.POINTS and gl.LINES, shaders with variable-length loops
+      run in JS (slow).
+  [~] Web Audio: playback, volume, panning and code-generated sound
+      work. Filters, convolver, compressor and analyser pass the
+      sound through WITHOUT the effect; getByteFrequencyData does not
+      return real data.
+  [~] onended / end of a sound: do not use it to drive game logic
+      (use setTimeout or a frame/time counter).
+  [~] Math: sin/cos/tan/atan2 use float precision (~7 digits).
+      Replays that depend on exact results may differ from a PC.
+  [~] alert() shows a quick notice and does NOT pause; confirm()
+      always returns true; prompt() returns the default value.
+  [~] Images: max 1024 px per side and 512x512 in area. Larger ones
+      are resized automatically (and lose quality).
+  [~] Memory Card: 8 MB total, shared with other games. Save little
+      (a few KB).
+
+
+=====================================================================
+PART 5 - LIBRARIES AND ENGINES: WHICH WORK AND HOW STABLE
+=====================================================================
+
+  STABILITY LEGEND
+  ★★★★★ VERY STABLE    tested on the PS2 (emulator) and in the
+                       simulator; the recommended path.
+  ★★★★☆ STABLE         passes every test; needs little care.
+  ★★★☆☆ WORKS          passes the simulator tests, but is heavy or
+                       has limitations; test it well on the PS2.
+  ★★☆☆☆ EXPERIMENTAL   works in testing, but was fixed only recently
+                       (v2.1.1) or is very heavy. High risk.
+  ★☆☆☆☆ NOT RECOMMENDED works only in tests, does not fit the PS2.
+  ✖     DOES NOT WORK
+
+  Note: "tested" = passed the HTML2PS2 test suite (v2.1.1 / v2.2).
+  A big game built with the library can still run out of memory or
+  be slow: YOUR game's weight counts too.
+
+  ------------------------------------------------------------------
+  DRAWING / 2D ENGINES
+  ------------------------------------------------------------------
+  Plain JavaScript + Canvas 2D ....... ★★★★★  THE BEST. Fastest,
+                                              least memory.
+  Plain JavaScript + DOM/CSS ......... ★★★★★  Great for menus, cards,
+                                              quizzes, visual novels.
+  PixiJS 7 ........................... ★★★★☆  60 fps in the PS2 test.
+  PixiJS 6 ........................... ★★★★☆  OK in the simulator.
+  PixiJS 8 ........................... ★★☆☆☆  Fixed in v2.1.1.
+                                              Prefer PixiJS 7.
+  Phaser 3 ........................... ★★★☆☆  Works (30 fps in the
+                                              test), but it is HEAVY:
+                                              takes 15-20 MB in a
+                                              small game. Keep scenes
+                                              lean!
+  Phaser 2 / Phaser CE ............... ★★★☆☆  OK in the simulator;
+                                              lighter than Phaser 3.
+  Kaboom / Kaplay .................... ★★★☆☆  OK in the simulator.
+  LittleJS ........................... ★★★★☆  OK in the simulator;
+                                              lightweight.
+  Excalibur .......................... ★★☆☆☆  Fixed in v2.1.1.
+  CreateJS (EaselJS) ................. ★★★☆☆  OK in the simulator.
+  p5.js .............................. ★★★☆☆  OK, but big (~1 MB) and
+                                              slow with many shapes.
+
+  ------------------------------------------------------------------
+  3D
+  ------------------------------------------------------------------
+  three.js (r149) .................... ★★★☆☆  60 fps in the PS2 test.
+     Use ONLY: MeshBasicMaterial, MeshLambertMaterial,
+     MeshPhongMaterial, AmbientLight, DirectionalLight.
+     AVOID: MeshStandardMaterial, MeshPhysicalMaterial, shadows,
+     EffectComposer, many PointLight/SpotLight, CubeTexture.
+     (There is a known open bug in some fragment shaders:
+     "invalid increment".)
+  Plain WebGL (no library) ........... ★★★★☆  Simple shaders.
+  Babylon.js ......................... ★☆☆☆☆  Renders in the
+                                              simulator, but it is
+                                              5 MB: does not fit
+                                              alongside a game on
+                                              the PS2.
+  PlayCanvas ......................... ✖      Not tested; heavy.
+
+  ------------------------------------------------------------------
+  PHYSICS
+  ------------------------------------------------------------------
+  Hand-made physics (AABB, circles) .. ★★★★★  Recommended.
+  Matter.js .......................... ★★★☆☆  OK; use FEW bodies
+                                              (dozens).
+  Planck.js (Box2D in JS) ............ ★★★☆☆  OK; few bodies.
+  cannon-es .......................... ?      Not tested (plain JS,
+                                              should work with few
+                                              bodies).
+  Rapier, Ammo.js WASM, PhysX ........ ✖      Use WebAssembly.
+
+  ------------------------------------------------------------------
+  SOUND
+  ------------------------------------------------------------------
+  new Audio() / <audio> .............. ★★★★★  mp3, ogg, wav.
+  Web Audio (AudioContext) ........... ★★★★☆  No filters/effects.
+  Howler.js .......................... ★★★★☆  OK.
+  Tone.js ............................ ★★☆☆☆  Fixed in v2.1.1. Big;
+                                              effects and filters
+                                              are not heard.
+
+  ------------------------------------------------------------------
+  ANIMATION / UI
+  ------------------------------------------------------------------
+  GSAP ............................... ★★★★☆  OK; few elements
+                                              animated at once.
+  jQuery ............................. ★★★★☆  OK (download the file!).
+  Vue 3 .............................. ★★★☆☆  OK; heavy for screens
+                                              that change every frame.
+  React (+ ReactDOM) ................. ★★★☆☆  OK; same caution.
+                                              Do not use React for
+                                              the game loop.
+
+  ------------------------------------------------------------------
+  SAVING DATA
+  ------------------------------------------------------------------
+  localStorage ....................... ★★★★★  The lightest. Saved to
+                                              the Memory Card.
+  indexedDB .......................... ★★★★☆  Saved to the Memory
+                                              Card.
+  localForage ........................ ★★★★☆  OK.
+  Dexie .............................. ★★★★☆  OK.
+
+  ------------------------------------------------------------------
+  OTHERS
+  ------------------------------------------------------------------
+  core-js (polyfills) ................ ★★★★☆  OK, but unnecessary
+                                              (the JS engine is
+                                              already modern) and it
+                                              costs memory.
+
+  ------------------------------------------------------------------
+  EXPORTS FROM VISUAL ENGINES
+  ------------------------------------------------------------------
+  Construct 3 (HTML5 export) ......... ★★☆☆☆  One test game ran.
+                                              Heavy; test on the PS2.
+  Construct 2 (HTML5 export) ......... ★★☆☆☆  Runs if it does NOT
+                                              load jQuery/scripts
+                                              from the internet
+                                              (download them).
+  GDevelop (HTML5 export) ............ ★★☆☆☆  One test game ran.
+  RPG Maker MV / MZ .................. ?      Not tested; heavy.
+  GameMaker (HTML5 JS, no WASM) ...... ?      Not tested.
+  Unity / Godot / Unreal / Defold .... ✖      WebAssembly.
+
+  RULE: ALWAYS download the library (.min.js) and put it in the game
+  folder. NEVER use a CDN link. Use ONE engine only.
+
+
+=====================================================================
+PART 6 - BUDGETS (LIMITS THE GAME MUST RESPECT)
+=====================================================================
+
+  Item                               Ideal          Maximum
+  ---------------------------------  -------------  --------------
+  Total folder size                  up to 5 MB     15 MB
+  JS code (yours + libraries)        up to 500 KB   2 MB
+  RAM used ("mem" on the panel)      up to 16 MB    22 MB
+  Image (each)                       256x256        512x512 (area)
+  Background                         576x403/tiles  640x448
+  Spritesheet                        512x512        several of 512
+  Images in total                    up to 2 MB     5 MB
+  Music ("normal" quality)           short looping  ~0.6 MB per min
+                                     track
+  Sound effects                      short (<2 s)   -
+  FPS                                60             locked 30
+  Moving objects (canvas)            up to 200      ~500
+  Moving DOM elements                up to 30       ~80
+  3D triangles per frame             2,000          5,000
+  3D textures                        up to 256x256  few
+  Material/shader switches (3D)      up to 10       ~30
+  Physics bodies                     up to 30       ~100
+  Data saved to the Memory Card      a few KB       ~100 KB
+  console.log per frame              0              0
+
+  Time per frame: 16 ms at 60 fps, 33 ms at 30 fps. That time is
+  shared between YOUR code, layout, drawing and sound.
+
+
+=====================================================================
+PART 7 - OPTIMIZED CODE RULES
+=====================================================================
+
+  DO
+  [✓] A single loop using requestAnimationFrame.
+  [✓] Use delta time (time between frames) so movement does not
+      depend on the fps.
+  [✓] Object pools: create bullets/enemies/particles ONCE at the
+      start and reuse them (activate/deactivate).
+  [✓] Plain "for" loops over large lists.
+  [✓] Typed arrays (Uint8Array, Float32Array) for maps and grids.
+  [✓] Draw static scenery ONCE onto a hidden canvas, then do a single
+      drawImage of it per frame.
+  [✓] Only draw what is inside the screen (culling).
+  [✓] Grid-based collision (spatial hash) when there are many
+      objects.
+  [✓] Sprites grouped into spritesheets (fewer images).
+  [✓] Load levels on demand and free what you no longer use
+      (drop references: array.length = 0, object = null).
+  [✓] Clear the canvas every frame (clearRect or a full-screen
+      fillRect).
+  [✓] To move DOM elements: style.transform = "translate(...)".
+  [✓] Precompute tables once (e.g. sine/cosine tables) if you use
+      them a lot every frame.
+  [✓] Text that does not change (fixed HUD labels, titles): draw it
+      once onto a hidden canvas.
+  [✓] Menus navigable with the D-pad + X/Start.
+  [✓] Show the PS2 buttons on screen ("Press X"), not keyboard keys.
+
+  DON'T
+  [✗] Create new objects, arrays or functions every frame
+      (e.g. {x, y}, [a, b], () => {} inside the loop).
+  [✗] Chain .map().filter().forEach() over large lists every frame.
+  [✗] Concatenate strings every frame (e.g. rebuilding the score text
+      when the score has not changed).
+  [✗] Pixel-by-pixel getImageData/putImageData every frame.
+  [✗] Alternate reading layout (getBoundingClientRect, offsetWidth)
+      and changing styles in the same frame.
+  [✗] Change classes/styles of many DOM elements every frame.
+  [✗] Several setInterval/setTimeout running all the time.
+  [✗] console.log inside the game loop.
+  [✗] Thousands of particles, shadows (shadowBlur) on everything,
+      layers upon layers of transparency.
+  [✗] Canvas larger than 640x448 or multiplied by devicePixelRatio.
+  [✗] Loading a giant JSON all at once (split it per level).
+  [✗] Storing images as base64 inside .js (takes twice the memory):
+      use .png/.jpg files.
+  [✗] Two engines at the same time (e.g. Phaser + jQuery + GSAP).
+  [✗] Deep recursion (the stack is small).
+  [✗] Making game logic depend on the end of a sound or a CSS
+      animation.
+
+
+=====================================================================
+PART 8 - RECOMMENDED SETTINGS (ps2.json)
+=====================================================================
+
+  Put a ps2.json file in the game folder. Since v2.2 it accepts
+  English names. Starting point for an optimized game:
+
+  {
+    "title": "My Game",
+    "profile": "light",
+    "target_fps": 30,
+    "audio": "normal",
+    "minify_js": true,
+    "console": false,
+    "effects": "simple",
+    "gc": "less_pauses"
+  }
+
+  While developing, to see speed, memory and errors:
+    "fps": "detail"      (or press L3 + R3 on the PS2)
+    "console": true
+
+  If memory runs out: "profile": "ultralight", "textures": "medium",
+  "gc": "less_memory", "audio": "low".
+  If the game stutters every few seconds: "gc": "less_pauses".
+  If the fps swings between 30 and 50: "target_fps": 30.
+
+  English name        Portuguese name   Values (English / Portuguese)
+  ------------------  ----------------  ------------------------------
+  title               titulo            text
+  profile             perfil            quality / qualidade,
+                                        balanced / equilibrado,
+                                        light / leve,
+                                        ultralight / ultraleve
+  target_fps          fps_alvo          60, 30, 20
+  audio               audio             off / desligado, low / baixa,
+                                        normal, high / alta
+  textures            texturas          high / alta, medium / media,
+                                        low / baixa
+  minify_js           minificar_js      true / false
+  console             console           true / false
+  effects             efeitos           full / completos,
+                                        simple / simples
+  gc                  gc                normal,
+                                        less_pauses / menos_pausas,
+                                        less_memory / menos_memoria
+  fps                 fps               false, true,
+                                        detail / detalhe,
+                                        graph / grafico
+  screen              tela              auto, original, canvas,
+                                        fill / preencher
+  background          fundo             color, e.g. "#000000"
+
+  Both ways produce exactly the same result. The menu option
+  "[G] Save these options to the game's ps2.json" writes the
+  Portuguese names (the original ones); that is normal.
+
+
+=====================================================================
+PART 9 - FINAL CHECKLIST BEFORE CONVERTING
+=====================================================================
+
+  STRUCTURE
+  [ ] There is an index.html in the game folder.
+  [ ] No "http://" or "https://" links (scripts, CSS, fonts, images,
+      APIs).
+  [ ] Libraries downloaded into the folder, as .min.js.
+  [ ] Folder under 5 MB, with no useless files.
+  [ ] No .wasm files.
+
+  SCREEN AND GRAPHICS
+  [ ] Game made for 640x448, with a ~20 px margin at the edges.
+  [ ] Text at least 12 px.
+  [ ] No SVG, animated GIF, video, iframe or emoji.
+  [ ] Images up to 512x512 in area; spritesheets split up.
+  [ ] Special fonts made as images.
+
+  CONTROLS
+  [ ] Everything works with the controller only (D-pad, X, O,
+      Start).
+  [ ] No part requires touch, a mouse or typing text.
+
+  SOUND
+  [ ] Sounds in .mp3, .ogg or .wav.
+  [ ] The game works with sound turned off.
+  [ ] Short looping music tracks.
+
+  PERFORMANCE
+  [ ] No objects created inside the game loop.
+  [ ] Object pools for bullets/enemies/particles.
+  [ ] No console.log in the loop.
+  [ ] Tested with "fps": "detail": 30 fps or more, memory under
+      22 MB, no errors.
+  [ ] Tested in an emulator (PCSX2 or Play!) for at least 10 minutes
+      of gameplay (to catch memory leaks).
+
+  SAVING
+  [ ] Progress saved with localStorage (or indexedDB), a few KB.
+
+  If every box is checked: you can convert it with HTML2PS2.
+=====================================================================

@@ -52,11 +52,11 @@ func decodeAudio(data []byte, ext string) (*pcmAudio, error) {
 func decodeMP3(data []byte) (*pcmAudio, error) {
 	d, err := mp3.NewDecoder(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("mp3 invalido: %v", err)
+		return nil, fmt.Errorf(T("invalid mp3: %v", "mp3 invalido: %v"), err)
 	}
 	raw, err := io.ReadAll(d)
 	if err != nil && len(raw) == 0 {
-		return nil, fmt.Errorf("mp3 invalido: %v", err)
+		return nil, fmt.Errorf(T("invalid mp3: %v", "mp3 invalido: %v"), err)
 	}
 	n := len(raw) / 4 // go-mp3 entrega sempre estereo 16 bits
 	p := &pcmAudio{rate: d.SampleRate(), ch: [][]float32{make([]float32, n), make([]float32, n)}}
@@ -70,11 +70,11 @@ func decodeMP3(data []byte) (*pcmAudio, error) {
 func decodeOgg(data []byte) (*pcmAudio, error) {
 	s, format, err := oggvorbis.ReadAll(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("ogg invalido: %v", err)
+		return nil, fmt.Errorf(T("invalid ogg: %v", "ogg invalido: %v"), err)
 	}
 	c := format.Channels
 	if c < 1 {
-		return nil, fmt.Errorf("ogg sem canais")
+		return nil, fmt.Errorf(T("ogg has no channels", "ogg sem canais"))
 	}
 	n := len(s) / c
 	p := &pcmAudio{rate: format.SampleRate}
@@ -90,7 +90,7 @@ func decodeOgg(data []byte) (*pcmAudio, error) {
 
 func decodeWAV(data []byte) (*pcmAudio, error) {
 	if len(data) < 44 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
-		return nil, fmt.Errorf("wav invalido")
+		return nil, fmt.Errorf(T("invalid wav", "wav invalido"))
 	}
 	le := binary.LittleEndian
 	var fmtTag, chans, bits int
@@ -120,11 +120,11 @@ func decodeWAV(data []byte) (*pcmAudio, error) {
 		p += 8 + ln + ln&1
 	}
 	if pcm == nil || chans < 1 || rate <= 0 {
-		return nil, fmt.Errorf("wav sem dados")
+		return nil, fmt.Errorf(T("wav has no data", "wav sem dados"))
 	}
 	bps := bits / 8
 	if !(fmtTag == 1 && bps >= 1 && bps <= 4) && !(fmtTag == 3 && bps == 4) {
-		return nil, fmt.Errorf("wav em formato comprimido (codigo %d) nao suportado; salve como PCM, mp3 ou ogg", fmtTag)
+		return nil, fmt.Errorf(T("compressed wav (format %d) is not supported; save it as PCM, mp3 or ogg", "wav em formato comprimido (codigo %d) nao suportado; salve como PCM, mp3 ou ogg"), fmtTag)
 	}
 	n := len(pcm) / (bps * chans)
 	p := &pcmAudio{rate: rate}
@@ -292,7 +292,7 @@ func convertAudio(data []byte, ext string, rate int, stereo bool) (*pakEntry, st
 		return nil, "", err
 	}
 	if p.frames() == 0 {
-		return nil, "", fmt.Errorf("som vazio")
+		return nil, "", fmt.Errorf(T("empty sound", "som vazio"))
 	}
 	chs := p.ch
 	if !stereo || len(chs) == 1 {
@@ -314,6 +314,6 @@ func convertAudio(data []byte, ext string, rate int, stereo bool) (*pakEntry, st
 	frames := len(chs[0])
 	e := &pakEntry{kind: 2, data: encodeIMA(chs), w: uint32(outRate), h: uint32(len(chs)), dw: uint32(frames), dh: auBlock}
 	secs := float64(frames) / float64(outRate)
-	note := fmt.Sprintf("%.1f s, %d Hz %s", secs, outRate, map[bool]string{true: "estereo", false: "mono"}[len(chs) == 2])
+	note := fmt.Sprintf("%.1f s, %d Hz %s", secs, outRate, map[bool]string{true: T("stereo", "estereo"), false: "mono"}[len(chs) == 2])
 	return e, note, nil
 }

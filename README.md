@@ -1,14 +1,54 @@
-# HTML2PS2 NEXT (v2.1.1)
+# HTML2PS2 NEXT (v2.2)
+
+Turns a game made with **HTML, CSS and JavaScript** into a **PlayStation 2 .iso** that runs on **PCSX2** and on a **real PS2 through OPL**.
 
 Transforma um jogo feito em **HTML, CSS e JavaScript** em uma **.iso de PlayStation 2**,
 que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
+
+## ⚠️ READ THIS BEFORE CREATING YOUR GAME — [RULES_EN-US.txt](RULES_EN-US.txt)
+
+## ⚠️ LEIA ISTO ANTES DE CRIAR O SEU JOGO — [REGRAS_PT-BR.txt](REGRAS_PT-BR.txt)
+
+> The PS2 has 32 MB of RAM and a 294 MHz CPU: games **must be highly optimized**. These files list
+> what is **not supported**, which **libraries work and how stable they are**, the **limits** (budgets) and
+> the **rules for optimized code**.
+>
+> O PS2 tem 32 MB de RAM e um processador de 294 MHz: o jogo **precisa ser muito otimizado**. Esses
+> arquivos mostram o que **não é suportado**, quais **bibliotecas funcionam e o quão estáveis são**, os
+> **limites** e as **regras de código otimizado**.
+
+## Quick start (English)
+
+1. Download `html2ps2.exe` from **Releases**.
+2. Put your game in a folder with an `index.html` and its `.css`, `.js` and image files.
+3. **Double-click** `html2ps2.exe` (or **drag the game folder** onto it).
+4. A colorful menu opens **in English** (press **L** to switch to Portuguese). Pick the game, change the
+   options you want and press **Enter** to convert.
+
+Command line: `html2ps2 my_folder [-o game.iso] [-title "My Game"] [-profile light] [-audio normal] [-lang en|pt] [-direct]`.
+The `ps2.json` file accepts English names (`"profile": "light"`, `"target_fps": 30`, …) — see `RULES_EN-US.txt`.
+
+## Novidades da v2.2 — Inglês e português 🌐
+
+* O programa (`html2ps2.exe`) agora abre **em inglês por padrão** e pode ser trocado para **português**:
+  tecla **[L] Language / Idioma** no menu (a escolha fica salva), ou `-lang pt` na linha de comando
+  (ou a variável `H2P_LANG=pt`).
+* Opções da linha de comando também em inglês: `-title`, `-profile`, `-folder`, `-direct`, `-no-color`, `-lang`
+  (as antigas `-titulo`, `-perfil`, `-pasta`, `-direto`, `-sem-cor` continuam funcionando).
+* O `ps2.json` aceita nomes em inglês (`title`, `profile`, `target_fps`, `minify_js`, `effects`, `textures`,
+  `screen`, `background`… e valores como `light`, `less_pauses`, `detail`). O resultado é idêntico.
+* Novos arquivos **`RULES_EN-US.txt`** e **`REGRAS_PT-BR.txt`**: regras e limitações antes de criar o jogo.
+* Corrigido o aviso errado "áudio ainda não é suportado" para formatos como `.m4a`: agora diz para converter
+  para `.mp3`, `.ogg` ou `.wav`.
+* O jogo gerado é **idêntico** ao da v2.1.1 (o runtime do PS2 não mudou; as mensagens dentro do PS2 continuam
+  em português).
 
 ## Como usar (Windows)
 
 1. Baixe o `html2ps2.exe` em **Releases**.
 2. Coloque o seu jogo numa pasta, com um `index.html` e os arquivos `.css`, `.js` e imagens dele.
 3. **Dê dois cliques** no `html2ps2.exe` (ou **arraste a pasta** do jogo para cima dele).
-4. Abre um **menu colorido**:
+4. Abre um **menu colorido** (em inglês; aperte **L** para mudar para português — fica salvo):
    * escolha o jogo arrastando a pasta para a janela, apertando Enter para procurar, ou pela lista de **recentes**;
    * mude as opções que quiser e aperte **Enter** para converter;
    * no fim, escolha **converter outro jogo**, **converter o mesmo de novo**, **abrir a pasta da ISO** ou **sair**.
@@ -27,18 +67,19 @@ que roda no **PCSX2** e no **PS2 de verdade pelo OPL**.
 | **WebGL / 3D** | automático, sim ou não |
 | **Perfil** (NEXT) | Qualidade máxima, Equilibrado, Leve ou Ultra leve |
 | **Opções secundárias** (NEXT) | som, qualidade das imagens, imagens em 16 bits, compactar o JS, quadros por segundo, console, efeitos e coleta de lixo; cada uma pode ser mudada à mão |
+| **Language / Idioma** (v2.2) | English (padrão) ou Português (Brasil) |
 | **Cores do programa** | Azul PS2, Verde, Roxo, Laranja, Rosa, Arco-íris ou Clássico (sem cores) |
 | **Abrir a pasta no fim** | abre o Explorer com a ISO selecionada |
 | **Gravar no ps2.json** | guarda as opções do jogo na pasta dele |
 
 Se já existir uma ISO com o mesmo nome, o programa pergunta se quer substituir ou salvar como `Nome (2).iso`.
-As escolhas do programa (onde salvar, nome, cores, recentes) ficam guardadas em
+As escolhas do programa (idioma, onde salvar, nome, cores, recentes) ficam guardadas em
 `%APPDATA%\HTML2PS2\preferencias.json`.
 
 Também funciona pela linha de comando (sem menu):
 
 ```
-html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-perfil leve] [-audio normal] [-pasta pasta_usb] [-sem-cor] [-menu] [-direto]
+html2ps2 minha_pasta [-o jogo.iso] [-titulo "Meu Jogo"] [-perfil leve] [-audio normal] [-pasta pasta_usb] [-lang pt] [-sem-cor] [-menu] [-direto]
 ```
 
 * **PCSX2:** Sistema > Iniciar ISO.

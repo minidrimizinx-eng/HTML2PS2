@@ -53,6 +53,13 @@ var skipExt = map[string]string{
 	".psd": "arquivo do Photoshop", ".ttf": "fonte", ".otf": "fonte", ".woff": "fonte", ".woff2": "fonte", ".pdf": "pdf", ".bat": "script",
 }
 
+// skipKind: nome do tipo de arquivo ignorado no idioma atual
+func skipKind(why string) string {
+	en := map[string]string{"video": "video", "executavel": "executable", "imagem de disco": "disc image", "arquivo compactado": "archive",
+		"arquivo do Photoshop": "Photoshop file", "fonte": "font file", "pdf": "PDF", "script": "script"}
+	return T(en[why], why)
+}
+
 // converte imagem para RGBA do GS (alpha 0..128), reduzindo se precisar
 func convertImage(path string) (*pakEntry, string, error) {
 	f, err := os.Open(path)
@@ -76,12 +83,12 @@ func dataImageName(uri []byte) string {
 func convertImageReader(f io.Reader) (*pakEntry, string, error) {
 	img, _, err := image.Decode(f)
 	if err != nil {
-		return nil, "", fmt.Errorf("nao consegui ler a imagem: %v", err)
+		return nil, "", fmt.Errorf(T("could not read the image: %v", "nao consegui ler a imagem: %v"), err)
 	}
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w == 0 || h == 0 {
-		return nil, "", fmt.Errorf("imagem vazia")
+		return nil, "", fmt.Errorf(T("empty image", "imagem vazia"))
 	}
 	src := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(src, src.Bounds(), img, b.Min, draw.Src)
@@ -100,9 +107,9 @@ func convertImageReader(f io.Reader) (*pakEntry, string, error) {
 		dw = max(1, int(float64(w)*scale))
 		dh = max(1, int(float64(h)*scale))
 		if maxTexPixels < 512*512 {
-			note = fmt.Sprintf("reduzida de %dx%d para %dx%d (opcao de imagens mais leves)", w, h, dw, dh)
+			note = fmt.Sprintf(T("resized from %dx%d to %dx%d (lighter images option)", "reduzida de %dx%d para %dx%d (opcao de imagens mais leves)"), w, h, dw, dh)
 		} else {
-			note = fmt.Sprintf("reduzida de %dx%d para %dx%d (limite da memoria de video do PS2)", w, h, dw, dh)
+			note = fmt.Sprintf(T("resized from %dx%d to %dx%d (PS2 video memory limit)", "reduzida de %dx%d para %dx%d (limite da memoria de video do PS2)"), w, h, dw, dh)
 		}
 	}
 	stride := (dw + 7) &^ 7
@@ -210,7 +217,7 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 	st := &Stats{}
 	cfg = applyProfile(cfg)
 	curOpts = optsFrom(cfg)
-	log(fmt.Sprintf("  perfil de desempenho: %s", profileLabels[curOpts.profile]))
+	log(fmt.Sprintf(T("  performance profile: %s", "  perfil de desempenho: %s"), profileLabels[curOpts.profile]))
 	var entries []*pakEntry
 	dataSeen := map[string]bool{}
 	var paths []string
@@ -242,9 +249,10 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 		if why, ok := skipExt[ext]; ok {
 			st.Skipped++
 			if why == "audio" {
-				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: audio ainda nao e suportado no PS2 - ignorado (o jogo roda sem som)", rel))
+				st.Warnings = append(st.Warnings, fmt.Sprintf(T("%s: this audio format is not supported - skipped (convert it to .mp3, .ogg or .wav)",
+					"%s: formato de som nao suportado - ignorado (converta para .mp3, .ogg ou .wav)"), rel))
 			} else {
-				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %s nao e usado no PS2 - ignorado", rel, why))
+				st.Warnings = append(st.Warnings, fmt.Sprintf(T("%s: %s is not used on the PS2 - skipped", "%s: tipo de arquivo nao usado no PS2 (%s) - ignorado"), rel, skipKind(why)))
 			}
 			continue
 		}
@@ -256,7 +264,7 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 			}
 			if info.Size() > 48<<20 {
 				st.Skipped++
-				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: som grande demais (%d MB) - ignorado", rel, info.Size()>>20))
+				st.Warnings = append(st.Warnings, fmt.Sprintf(T("%s: sound too large (%d MB) - skipped", "%s: som grande demais (%d MB) - ignorado"), rel, info.Size()>>20))
 				continue
 			}
 			raw, err := os.ReadFile(p)
@@ -272,7 +280,7 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 			e.name = rel
 			entries = append(entries, e)
 			st.Sounds++
-			log(fmt.Sprintf("  som     %-40s %s, %d KB", rel, note, len(e.data)>>10))
+			log(fmt.Sprintf(T("  sound   %-40s %s, %d KB", "  som     %-40s %s, %d KB"), rel, note, len(e.data)>>10))
 			continue
 		}
 		if imageExt[ext] {
@@ -287,12 +295,12 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 			}
 			entries = append(entries, e)
 			st.Images++
-			log(fmt.Sprintf("  imagem  %-40s %dx%d", rel, e.w, e.h))
+			log(fmt.Sprintf(T("  image   %-40s %dx%d", "  imagem  %-40s %dx%d"), rel, e.w, e.h))
 			continue
 		}
 		if info.Size() > 8<<20 {
 			st.Skipped++
-			st.Warnings = append(st.Warnings, fmt.Sprintf("%s: arquivo grande demais (%d MB) - ignorado", rel, info.Size()>>20))
+			st.Warnings = append(st.Warnings, fmt.Sprintf(T("%s: file too large (%d MB) - skipped", "%s: arquivo grande demais (%d MB) - ignorado"), rel, info.Size()>>20))
 			continue
 		}
 		data, err := os.ReadFile(p)
@@ -330,7 +338,7 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 				return []byte("data:audio/x-h2p;base64," + base64.StdEncoding.EncodeToString([]byte("H2PSND"+name)))
 			})
 			if k := st.Sounds - n0; k > 0 {
-				log(fmt.Sprintf("  som     %d som(ns) embutido(s) em %s convertido(s)", k, rel))
+				log(fmt.Sprintf(T("  sound   %d embedded sound(s) in %s converted", "  som     %d som(ns) embutido(s) em %s convertido(s)"), k, rel))
 			}
 			// video/fontes embutidos em base64 nao funcionam no PS2: remove para economizar RAM
 			before := len(data)
@@ -341,7 +349,7 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 				return append([]byte("data:"), append(embeddedMedia.FindSubmatch(m)[1], ";base64,"...)...)
 			})
 			if saved := before - len(data); saved > 4096 {
-				st.Warnings = append(st.Warnings, fmt.Sprintf("%s: %.1f MB de video/fonte embutido removido", rel, float64(saved)/(1<<20)))
+				st.Warnings = append(st.Warnings, fmt.Sprintf(T("%s: %.1f MB of embedded video/font removed", "%s: %.1f MB de video/fonte embutido removido"), rel, float64(saved)/(1<<20)))
 			}
 		}
 		if ext := strings.ToLower(filepath.Ext(p)); ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".css" || ext == ".json" {
@@ -368,16 +376,16 @@ func BuildPak(root, htmlRel string, cfg map[string]any, title string, log func(s
 			before := len(data)
 			data = minifyCode(data, ext)
 			if before-len(data) > 1024 {
-				log(fmt.Sprintf("  compactado %s: %d -> %d KB", rel, before>>10, len(data)>>10))
+				log(fmt.Sprintf(T("  compressed %s: %d -> %d KB", "  compactado %s: %d -> %d KB"), rel, before>>10, len(data)>>10))
 			}
 		}
 		entries = append(entries, &pakEntry{name: rel, kind: 0, data: data})
 		st.Files++
-		log(fmt.Sprintf("  arquivo %-40s %d bytes", rel, len(data)))
+		log(fmt.Sprintf(T("  file    %-40s %d bytes", "  arquivo %-40s %d bytes"), rel, len(data)))
 	}
 	webgl := detectWebGL(entries, cfg)
 	if webgl {
-		log("  WebGL detectado: o Z-buffer do GS sera ativado")
+		log(T("  WebGL detected: the GS Z-buffer will be enabled", "  WebGL detectado: o Z-buffer do GS sera ativado"))
 	}
 	manifest := map[string]any{"html": htmlRel, "config": cfg, "title": title, "webgl": webgl}
 	mj, _ := json.Marshal(manifest)
